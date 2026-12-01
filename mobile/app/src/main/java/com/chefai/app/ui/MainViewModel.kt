@@ -1,0 +1,254 @@
+package com.chefai.app.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.chefai.app.data.local.PantryItemEntity
+import com.chefai.app.data.local.ShoppingItemEntity
+import com.chefai.app.data.local.UserPreferencesRepository
+import com.chefai.app.data.model.ChefPersona
+import com.chefai.app.data.model.CookingSkill
+import com.chefai.app.data.model.IngredientCategory
+import com.chefai.app.data.model.MatchedRecipe
+import com.chefai.app.data.model.RecipeDetail
+import com.chefai.app.data.model.UserPreferences
+import com.chefai.app.data.repository.ChefRepository
+import com.chefai.app.domain.engine.OfflineRecipeGeneratorEngine
+import com.chefai.app.domain.engine.RecipeMatcherEngine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class MainViewModel(
+    private val repository: ChefRepository,
+    private val prefsRepository: UserPreferencesRepository
+) : ViewModel() {
+
+    val preferences: StateFlow<UserPreferences> = prefsRepository.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
+
+    val pantryItems: StateFlow<List<PantryItemEntity>> = repository.pantryItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val cookbookRecipes: StateFlow<List<RecipeDetail>> = repository.cookbookRecipes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val shoppingItems: StateFlow<List<ShoppingItemEntity>> = repository.shoppingItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _maxMinutesFilter = MutableStateFlow<Int?>(null)
+    val maxMinutesFilter: StateFlow<Int?> = _maxMinutesFilter.asStateFlow()
+
+    private val _extraDietaryFilters = MutableStateFlow<Set<String>>(emptySet())
+    val extraDietaryFilters: StateFlow<Set<String>> = _extraDietaryFilters.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    val matchedRecipes: StateFlow<List<MatchedRecipe>> = combine(
+        repository.allRecipes,
+        pantryItems,
+        preferences,
+        _searchQuery,
+        _maxMinutesFilter,
+        _extraDietaryFilters
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val recipes = values[0] as List<RecipeDetail>
+        @Suppress("UNCHECKED_CAST")
+        val pantry = values[1] as List<PantryItemEntity>
+        val prefs = values[2] as UserPreferences
+        val query = values[3] as String
+        val maxMins = values[4] as Int?
+        @Suppress("UNCHECKED_CAST")
+        val extraDietary = values[5] as Set<String>
+
+        RecipeMatcherEngine.rankRecipes(
+            recipes = recipes,
+            pantry = pantry,
+            preferences = prefs,
+            activeDietaryFilters = prefs.dietaryTags + extraDietary,
+            maxMinutes = maxMins,
+            searchQuery = query
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun clearBanner() {
+        _statusBanner.value = null
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setMaxMinutesFilter(minutes: Int?) {
+        _maxMinutesFilter.value = if (_maxMinutesFilter.value == minutes) null else minutes
+    }
+
+    fun toggleExtraDietaryFilter(tagId: String) {
+        val current = _extraDietaryFilters.value
+        _extraDietaryFilters.value = if (tagId in current) current - tagId else current + tagId
+    }
+
+    fun addPantryItem(
+        name: String,
+        quantity: String? = null,
+        unit: String? = null,
+        category: IngredientCategory? = null,
+        expiryEpochDay: Long? = null
+    ) {
+        viewModelScope.launch {
+            repository.addPantryItem(name, quantity, unit, category, expiryEpochDay)
+        }
+    }
+
+    fun addPantryItemsBulk(names: List<String>) {
+        viewModelScope.launch {
+            repository.addPantryItemsBulk(names)
+            _statusBanner.value = "Added ${names.size} item(s) to your fridge"
+        }
+    }
+
+    fun removePantryItem(id: Long) {
+        viewModelScope.launch { repository.removePantryItem(id) }
+    }
+
+    fun clearPantry() {
+        viewModelScope.launch {
+            repository.clearPantry()
+            _statusBanner.value = "Fridge cleared"
+        }
+    }
+
+    fun generateCustomRecipeFromFridge(onCreated: (String) -> Unit) {
+        val currentPantry = pantryItems.value
+        if (currentPantry.isEmpty()) {
+            _statusBanner.value = "Add at least one ingredient to generate a custom recipe"
+            return
+        }
+        viewModelScope.launch {
+            val prefs = preferences.value
+            val custom = OfflineRecipeGeneratorEngine.generateFromIngredients(
+                ingredients = currentPantry.map { it.name },
+                servings = prefs.defaultServings,
+                dietaryTags = prefs.dietaryTags,
+                persona = prefs.persona
+            )
+            repository.saveCustomRecipe(custom)
+            _statusBanner.value = "Chef Aika crafted: ${custom.name}"
+            onCreated(custom.id)
+        }
+    }
+
+    fun observeRecipe(id: String) = repository.observeRecipeById(id)
+
+    fun toggleFavorite(recipeId: String) {
+        viewModelScope.launch { repository.toggleFavorite(recipeId) }
+    }
+
+    fun markCooked(recipeId: String) {
+        viewModelScope.launch { repository.markRecipeCooked(recipeId) }
+    }
+
+    fun deleteCustomRecipe(recipeId: String) {
+        viewModelScope.launch { repository.deleteCustomRecipe(recipeId) }
+    }
+
+    fun addShoppingItem(name: String, quantity: String? = null) {
+        viewModelScope.launch { repository.addShoppingItem(name, quantity) }
+    }
+
+    fun addMissingToShoppingList(missing: List<String>, recipeName: String) {
+        viewModelScope.launch {
+            repository.addMissingToShoppingList(missing, recipeName)
+            _statusBanner.value = "Added ${missing.size} missing item(s) to shopping list"
+        }
+    }
+
+    fun toggleShoppingItem(id: Long) {
+        viewModelScope.launch { repository.toggleShoppingItem(id) }
+    }
+
+    fun deleteShoppingItem(id: Long) {
+        viewModelScope.launch { repository.deleteShoppingItem(id) }
+    }
+
+    fun clearCheckedShopping() {
+        viewModelScope.launch { repository.clearCheckedShoppingItems() }
+    }
+
+    fun moveCheckedToPantry() {
+        viewModelScope.launch {
+            val current = shoppingItems.value
+            val count = current.count { it.isChecked }
+            if (count > 0) {
+                repository.moveCheckedShoppingToPantry(current)
+                _statusBanner.value = "Moved $count purchased item(s) to your fridge"
+            }
+        }
+    }
+
+    fun completeOnboarding(
+        dietaryTags: Set<String>,
+        allergies: Set<String>,
+        skillLevel: CookingSkill,
+        defaultServings: Int,
+        appliances: Set<String>,
+        persona: ChefPersona
+    ) {
+        viewModelScope.launch {
+            prefsRepository.completeOnboarding(
+                dietaryTags, allergies, skillLevel, defaultServings, appliances, persona
+            )
+        }
+    }
+
+    fun updatePersona(persona: ChefPersona) {
+        viewModelScope.launch { prefsRepository.updatePersona(persona) }
+    }
+
+    fun updateDietaryTags(tags: Set<String>) {
+        viewModelScope.launch { prefsRepository.updateDietaryTags(tags) }
+    }
+
+    fun updateAllergies(allergies: Set<String>) {
+        viewModelScope.launch { prefsRepository.updateAllergies(allergies) }
+    }
+
+    fun updateAppliances(appliances: Set<String>) {
+        viewModelScope.launch { prefsRepository.updateAppliances(appliances) }
+    }
+
+    fun updateSkillLevel(skill: CookingSkill) {
+        viewModelScope.launch { prefsRepository.updateSkillLevel(skill) }
+    }
+
+    fun updateDefaultServings(servings: Int) {
+        viewModelScope.launch { prefsRepository.updateDefaultServings(servings) }
+    }
+
+    fun updateAutoRead(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.updateAutoReadSteps(enabled) }
+    }
+
+    fun updateSpeechRate(rate: Float) {
+        viewModelScope.launch { prefsRepository.updateSpeechRate(rate) }
+    }
+
+    class Factory(
+        private val repository: ChefRepository,
+        private val prefsRepository: UserPreferencesRepository
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return MainViewModel(repository, prefsRepository) as T
+        }
+    }
+}

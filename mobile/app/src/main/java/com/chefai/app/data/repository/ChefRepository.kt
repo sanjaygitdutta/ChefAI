@@ -1,0 +1,241 @@
+package com.chefai.app.data.repository
+
+import android.content.Context
+import com.chefai.app.data.local.ChefDatabase
+import com.chefai.app.data.local.PantryItemEntity
+import com.chefai.app.data.local.RecipeEntity
+import com.chefai.app.data.local.ShoppingItemEntity
+import com.chefai.app.data.model.IngredientCategory
+import com.chefai.app.data.model.RecipeDetail
+import com.chefai.app.data.model.RecipeIngredient
+import com.chefai.app.data.model.RecipeStep
+import com.chefai.app.data.model.SeedRecipe
+import com.chefai.app.domain.engine.IngredientNormalizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class ChefRepository(
+    private val context: Context,
+    private val db: ChefDatabase
+) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    val pantryItems: Flow<List<PantryItemEntity>> = db.pantryDao().observeAll()
+
+    val allRecipes: Flow<List<RecipeDetail>> = db.recipeDao().observeAll().map { list ->
+        list.map { it.toDetail() }
+    }
+
+    val cookbookRecipes: Flow<List<RecipeDetail>> = db.recipeDao().observeCookbook().map { list ->
+        list.map { it.toDetail() }
+    }
+
+    val shoppingItems: Flow<List<ShoppingItemEntity>> = db.shoppingDao().observeAll()
+
+    suspend fun seedRecipesIfEmpty() = withContext(Dispatchers.IO) {
+        if (db.recipeDao().count() > 0) return@withContext
+        val raw = context.assets.open("recipes_seed.json").bufferedReader().use { it.readText() }
+        val seedList = json.decodeFromString<List<SeedRecipe>>(raw)
+        val entities = seedList.map { seed ->
+            RecipeEntity(
+                id = seed.id,
+                name = seed.name,
+                description = seed.description,
+                cuisine = seed.cuisine,
+                difficulty = seed.difficulty,
+                prepMinutes = seed.prepMinutes,
+                cookMinutes = seed.cookMinutes,
+                servings = seed.servings,
+                caloriesPerServing = seed.caloriesPerServing,
+                proteinGrams = seed.proteinGrams,
+                carbsGrams = seed.carbsGrams,
+                fatGrams = seed.fatGrams,
+                dietaryTagsCsv = seed.dietaryTags.joinToString(","),
+                allergensCsv = seed.allergens.joinToString(","),
+                appliancesCsv = seed.appliances.joinToString(","),
+                ingredientsJson = json.encodeToString(seed.ingredients),
+                stepsJson = json.encodeToString(seed.steps),
+                chefTip = seed.chefTip
+            )
+        }
+        db.recipeDao().insertAllIgnore(entities)
+    }
+
+    suspend fun addPantryItem(
+        name: String,
+        quantity: String? = null,
+        unit: String? = null,
+        category: IngredientCategory? = null,
+        expiryEpochDay: Long? = null
+    ) = withContext(Dispatchers.IO) {
+        val cleaned = name.trim()
+        if (cleaned.isBlank()) return@withContext
+        val normalized = IngredientNormalizer.normalize(cleaned)
+        val resolvedCategory = category ?: IngredientNormalizer.inferCategory(normalized)
+        db.pantryDao().upsert(
+            PantryItemEntity(
+                name = cleaned.replaceFirstChar { it.uppercase() },
+                normalizedName = normalized,
+                quantity = quantity?.trim()?.takeIf { it.isNotEmpty() },
+                unit = unit?.trim()?.takeIf { it.isNotEmpty() },
+                category = resolvedCategory.name,
+                expiryEpochDay = expiryEpochDay
+            )
+        )
+    }
+
+    suspend fun addPantryItemsBulk(names: List<String>) = withContext(Dispatchers.IO) {
+        val entities = names
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { IngredientNormalizer.normalize(it) }
+            .map { cleaned ->
+                val normalized = IngredientNormalizer.normalize(cleaned)
+                PantryItemEntity(
+                    name = cleaned.replaceFirstChar { it.uppercase() },
+                    normalizedName = normalized,
+                    category = IngredientNormalizer.inferCategory(normalized).name
+                )
+            }
+        if (entities.isNotEmpty()) {
+            db.pantryDao().upsertAll(entities)
+        }
+    }
+
+    suspend fun removePantryItem(id: Long) = withContext(Dispatchers.IO) {
+        db.pantryDao().deleteById(id)
+    }
+
+    suspend fun clearPantry() = withContext(Dispatchers.IO) {
+        db.pantryDao().clearAll()
+    }
+
+    fun observeRecipeById(id: String): Flow<RecipeDetail?> =
+        db.recipeDao().observeById(id).map { it?.toDetail() }
+
+    suspend fun getRecipeById(id: String): RecipeDetail? = withContext(Dispatchers.IO) {
+        db.recipeDao().getById(id)?.toDetail()
+    }
+
+    suspend fun saveCustomRecipe(recipe: RecipeDetail) = withContext(Dispatchers.IO) {
+        db.recipeDao().upsert(recipe.toEntity())
+    }
+
+    suspend fun toggleFavorite(recipeId: String) = withContext(Dispatchers.IO) {
+        db.recipeDao().toggleFavorite(recipeId)
+    }
+
+    suspend fun markRecipeCooked(recipeId: String) = withContext(Dispatchers.IO) {
+        db.recipeDao().markCooked(recipeId)
+    }
+
+    suspend fun deleteCustomRecipe(recipeId: String) = withContext(Dispatchers.IO) {
+        db.recipeDao().deleteCustom(recipeId)
+    }
+
+    suspend fun addShoppingItem(
+        name: String,
+        quantity: String? = null,
+        recipeSource: String? = null
+    ) = withContext(Dispatchers.IO) {
+        val cleaned = name.trim()
+        if (cleaned.isBlank()) return@withContext
+        val normalized = IngredientNormalizer.normalize(cleaned)
+        if (db.shoppingDao().findActiveByName(normalized) != null) return@withContext
+        val category = IngredientNormalizer.inferCategory(normalized)
+        db.shoppingDao().insert(
+            ShoppingItemEntity(
+                name = cleaned.replaceFirstChar { it.uppercase() },
+                normalizedName = normalized,
+                quantity = quantity,
+                category = category.name,
+                recipeSource = recipeSource
+            )
+        )
+    }
+
+    suspend fun addMissingToShoppingList(missing: List<String>, recipeName: String) =
+        withContext(Dispatchers.IO) {
+            missing.forEach { item ->
+                addShoppingItem(name = item, recipeSource = recipeName)
+            }
+        }
+
+    suspend fun toggleShoppingItem(id: Long) = withContext(Dispatchers.IO) {
+        db.shoppingDao().toggleChecked(id)
+    }
+
+    suspend fun deleteShoppingItem(id: Long) = withContext(Dispatchers.IO) {
+        db.shoppingDao().deleteById(id)
+    }
+
+    suspend fun clearCheckedShoppingItems() = withContext(Dispatchers.IO) {
+        db.shoppingDao().clearChecked()
+    }
+
+    suspend fun moveCheckedShoppingToPantry(items: List<ShoppingItemEntity>) =
+        withContext(Dispatchers.IO) {
+            val checked = items.filter { it.isChecked }
+            addPantryItemsBulk(checked.map { it.name })
+            db.shoppingDao().clearChecked()
+        }
+
+    private fun RecipeEntity.toDetail(): RecipeDetail = RecipeDetail(
+        id = id,
+        name = name,
+        description = description,
+        cuisine = cuisine,
+        difficulty = difficulty,
+        prepMinutes = prepMinutes,
+        cookMinutes = cookMinutes,
+        servings = servings,
+        caloriesPerServing = caloriesPerServing,
+        proteinGrams = proteinGrams,
+        carbsGrams = carbsGrams,
+        fatGrams = fatGrams,
+        dietaryTags = dietaryTagsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        allergens = allergensCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        appliances = appliancesCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        ingredients = runCatching {
+            json.decodeFromString<List<RecipeIngredient>>(ingredientsJson)
+        }.getOrDefault(emptyList()),
+        steps = runCatching {
+            json.decodeFromString<List<RecipeStep>>(stepsJson)
+        }.getOrDefault(emptyList()),
+        chefTip = chefTip,
+        isFavorite = isFavorite,
+        isCustomGenerated = isCustomGenerated,
+        timesCooked = timesCooked
+    )
+
+    private fun RecipeDetail.toEntity(): RecipeEntity = RecipeEntity(
+        id = id,
+        name = name,
+        description = description,
+        cuisine = cuisine,
+        difficulty = difficulty,
+        prepMinutes = prepMinutes,
+        cookMinutes = cookMinutes,
+        servings = servings,
+        caloriesPerServing = caloriesPerServing,
+        proteinGrams = proteinGrams,
+        carbsGrams = carbsGrams,
+        fatGrams = fatGrams,
+        dietaryTagsCsv = dietaryTags.joinToString(","),
+        allergensCsv = allergens.joinToString(","),
+        appliancesCsv = appliances.joinToString(","),
+        ingredientsJson = json.encodeToString(ingredients),
+        stepsJson = json.encodeToString(steps),
+        chefTip = chefTip,
+        isFavorite = isFavorite,
+        isCustomGenerated = isCustomGenerated,
+        timesCooked = timesCooked
+    )
+}

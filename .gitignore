@@ -23,3 +23,16 @@ ai_models/*.pt
 # Build artifacts
 dist/
 build/
+
+# Android
+mobile/local.properties
+mobile/keystore.properties
+mobile/.gradle/
+mobile/.idea/
+mobile/app/build/
+mobile/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+

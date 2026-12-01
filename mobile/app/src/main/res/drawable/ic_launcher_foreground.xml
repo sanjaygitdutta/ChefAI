@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Chef hat crown -->
+    <path
+        android:fillColor="#F5E8D0"
+        android:pathData="M34,54 C26,54 22,46 25,39 C27,33 34,31 39,33 C42,25 50,22 54,22 C58,22 66,25 69,33 C74,31 81,33 83,39 C86,46 82,54 74,54 L74,64 L34,64 Z" />
+    <!-- Gold band -->
+    <path
+        android:fillColor="#D4973A"
+        android:pathData="M34,64 L74,64 L74,73 C74,75.2 72.2,77 70,77 L38,77 C35.8,77 34,75.2 34,73 Z" />
+    <!-- Sparkle star accent -->
+    <path
+        android:fillColor="#E8803A"
+        android:pathData="M54,32 L56.2,38.8 L63,41 L56.2,43.2 L54,50 L51.8,43.2 L45,41 L51.8,38.8 Z" />
+</vector>
