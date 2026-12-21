@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Chef AI</string>
-    <string name="app_tagline">Offline AI Kitchen Companion</string>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Offline Fridge Chef &amp; Meal Tracker</string>
     <string name="timer_channel_name">Kitchen Timers</string>
     <string name="timer_channel_desc">Live countdown notifications for active cooking timers</string>
     <string name="timer_alert_channel_name">Timer Alerts</string>

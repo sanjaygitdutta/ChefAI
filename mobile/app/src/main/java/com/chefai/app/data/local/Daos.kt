@@ -44,6 +44,9 @@ interface RecipeDao {
     @Query("SELECT COUNT(*) FROM recipes")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM recipes WHERE isCustomGenerated = 0")
+    suspend fun countSeeded(): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(recipes: List<RecipeEntity>)
 
@@ -82,4 +85,28 @@ interface ShoppingDao {
 
     @Query("DELETE FROM shopping_items")
     suspend fun clearAll()
+}
+
+@Dao
+interface BarcodeCacheDao {
+    @Query("SELECT * FROM barcode_cache WHERE barcode = :barcode LIMIT 1")
+    suspend fun findByBarcode(barcode: String): BarcodeCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: BarcodeCacheEntity)
+
+    @Query("SELECT COUNT(*) FROM barcode_cache")
+    fun observeCount(): Flow<Int>
+}
+
+@Dao
+interface MealLogDao {
+    @Query("SELECT * FROM meal_logs WHERE epochDay = :epochDay ORDER BY loggedAtMillis DESC")
+    fun observeForDay(epochDay: Long): Flow<List<MealLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: MealLogEntity): Long
+
+    @Query("DELETE FROM meal_logs WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }

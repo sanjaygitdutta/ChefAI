@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.chefai.app.MainActivity
@@ -34,6 +35,7 @@ data class ActiveKitchenTimer(
     val label: String,
     val totalSeconds: Int,
     val remainingSeconds: Int,
+    val endElapsedRealtimeMs: Long = 0L,
     val isFinished: Boolean = false
 ) {
     fun formattedTime(): String {
@@ -85,10 +87,12 @@ object TimerHub {
     fun startTimer(context: Context, seconds: Int, label: String) {
         if (seconds <= 0) return
         ensureChannels(context)
+        val endMs = SystemClock.elapsedRealtime() + seconds * 1_000L
         val newTimer = ActiveKitchenTimer(
             label = label.ifBlank { "Kitchen Timer" },
             totalSeconds = seconds,
-            remainingSeconds = seconds
+            remainingSeconds = seconds,
+            endElapsedRealtimeMs = endMs
         )
         _timers.update { it + newTimer }
         val intent = Intent(context, KitchenTimerService::class.java).apply {
@@ -111,20 +115,24 @@ object TimerHub {
         context.stopService(Intent(context, KitchenTimerService::class.java))
     }
 
-    internal fun tickOneSecond(): List<ActiveKitchenTimer> {
+    internal fun tickOneSecond(nowElapsedMs: Long = SystemClock.elapsedRealtime()): List<ActiveKitchenTimer> {
         val newlyFinished = mutableListOf<ActiveKitchenTimer>()
         _timers.update { list ->
             list.map { timer ->
                 if (timer.isFinished) {
                     timer
                 } else {
-                    val next = timer.remainingSeconds - 1
-                    if (next <= 0) {
+                    val remaining = if (timer.endElapsedRealtimeMs > 0L) {
+                        ((timer.endElapsedRealtimeMs - nowElapsedMs + 999L) / 1_000L).toInt()
+                    } else {
+                        timer.remainingSeconds - 1
+                    }
+                    if (remaining <= 0) {
                         val done = timer.copy(remainingSeconds = 0, isFinished = true)
                         newlyFinished += done
                         done
                     } else {
-                        timer.copy(remainingSeconds = next)
+                        timer.copy(remainingSeconds = remaining)
                     }
                 }
             }
@@ -202,8 +210,8 @@ class KitchenTimerService : Service() {
         }
 
         return NotificationCompat.Builder(this, TimerHub.CHANNEL_ONGOING)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Chef AI Kitchen Timer")
+            .setSmallIcon(R.drawable.ic_stat_chef_timer)
+            .setContentTitle("Chef Aika Kitchen Timer")
             .setContentText(summary)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -224,7 +232,7 @@ class KitchenTimerService : Service() {
         )
 
         val alert = NotificationCompat.Builder(this, TimerHub.CHANNEL_ALERT)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_chef_timer)
             .setContentTitle("Timer Done: ${timer.label}")
             .setContentText("Chef Aika says check your ${timer.label}!")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

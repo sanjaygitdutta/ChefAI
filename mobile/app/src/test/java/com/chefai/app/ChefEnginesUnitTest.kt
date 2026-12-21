@@ -12,9 +12,14 @@ import com.chefai.app.domain.engine.OfflineRecipeGeneratorEngine
 import com.chefai.app.domain.engine.RecipeMatcherEngine
 import com.chefai.app.domain.engine.VoiceCommandRouter
 import com.chefai.app.domain.engine.VoiceIntent
+import com.chefai.app.domain.scanner.DetectedGrocery
+import com.chefai.app.domain.scanner.DetectionSource
+import com.chefai.app.domain.scanner.FoodLabelResolver
+import com.chefai.app.domain.scanner.OfflineDishRecognizer
 import com.chefai.app.domain.scanner.OfflineVisionMapper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,6 +32,13 @@ class ChefEnginesUnitTest {
         assertEquals("tomato", IngredientNormalizer.normalize("Tomatoes"))
         assertEquals("coriander", IngredientNormalizer.normalize("fresh cilantro"))
         assertEquals("shrimp", IngredientNormalizer.normalize("Prawns"))
+        assertEquals("okra", IngredientNormalizer.normalize("Bhindi"))
+        assertEquals("eggplant", IngredientNormalizer.normalize("Baingan"))
+        assertEquals("cauliflower", IngredientNormalizer.normalize("Gobhi"))
+        assertEquals("chickpea flour", IngredientNormalizer.normalize("Besan"))
+        assertEquals("semolina", IngredientNormalizer.normalize("Suji"))
+        assertEquals("coconut milk", IngredientNormalizer.normalize("Coconut Milk"))
+        assertEquals("peanut butter", IngredientNormalizer.normalize("Peanut Butter"))
     }
 
     @Test
@@ -131,10 +143,184 @@ class ChefEnginesUnitTest {
     }
 
     @Test
+    fun ocrMapper_extractsPackageLabelsAndIgnoresAllergenWarnings() {
+        val sampleLabel = """
+            AMUL MALAI PANEER
+            Fresh Cottage Cheese • Net Wt 200g
+            Organic Rolled Oats & Coconut Milk
+            Allergen Warning: May contain peanuts, soy, and wheat
+            Best Before 12/2026
+        """.trimIndent()
+
+        val detected = OfflineVisionMapper.extractIngredientsFromOcrText(sampleLabel)
+        val names = detected.map { it.name }
+
+        assertTrue(names.contains("Paneer"))
+        assertTrue(names.contains("Oats"))
+        assertTrue(names.contains("Coconut Milk"))
+        assertFalse(names.contains("Peanuts"))
+        assertFalse(names.contains("Flour"))
+    }
+
+    @Test
+    fun multimodalMerge_prefersHigherTrustSourceAndNeverFabricatesBroadCategories() {
+        val visual = listOf(DetectedGrocery("Tomato", DetectionSource.VISUAL_AI, 0.75f))
+        val ocr = listOf(DetectedGrocery("Tomato", DetectionSource.LABEL_OCR, 0.94f))
+        val merged = OfflineVisionMapper.mergeDetections(visual, ocr)
+
+        assertEquals(1, merged.size)
+        assertEquals(DetectionSource.LABEL_OCR, merged.first().source)
+
+        // Trust guard: vague broad categories & false substrings must NEVER fabricate ingredients
+        val unsafeLabels = listOf(
+            "Meat" to 0.96f,
+            "Dairy" to 0.94f,
+            "Citrus" to 0.91f,
+            "Leafy vegetable" to 0.89f,
+            "Baked goods" to 0.92f,
+            "Sea cucumber" to 0.95f,
+            "Cabbage butterfly" to 0.93f,
+            "Prairie chicken" to 0.97f,
+            "Vegetable" to 0.95f
+        )
+        assertTrue(OfflineVisionMapper.mapVisualDetections(unsafeLabels, 0.35f).isEmpty())
+    }
+
+    @Test
+    fun fridgeScanOutcome_splitsConfidentPossibleAndUnreadablePackages() {
+        val outcome = OfflineVisionMapper.analyzeFridgeScan(
+            rawOcrText = "",
+            visualLabels = listOf(
+                "Granny Smith" to 0.85f,
+                "cucumber" to 0.50f,
+                "broccoli" to 0.20f
+            )
+        )
+        assertEquals(listOf("Apple"), outcome.confidentItems.map { it.name })
+        assertEquals(listOf("Cucumber"), outcome.possibleMatches.map { it.name })
+        assertFalse(outcome.sawUnreadablePackage)
+
+        val packageOutcome = OfflineVisionMapper.analyzeFridgeScan(
+            rawOcrText = "",
+            visualLabels = listOf("carton" to 0.78f)
+        )
+        assertTrue(packageOutcome.confidentItems.isEmpty())
+        assertTrue(packageOutcome.possibleMatches.isEmpty())
+        assertTrue(packageOutcome.sawUnreadablePackage)
+    }
+
+    @Test
+    fun foodLabelResolver_handlesRawKnowledgeGraphMidsAndBackground() {
+        val resolver = FoodLabelResolver(
+            listOf("__background__", "Palak paneer", "/g/11b8_rxx4d", "Hyderabadi biryani")
+        )
+        assertNull(resolver.resolve(0, "__background__"))
+        assertEquals("Palak paneer", resolver.resolve(1, "/g/112yg39sc"))
+        assertNull(resolver.resolve(2, "/g/11b8_rxx4d"))
+        assertEquals("Hyderabadi biryani", resolver.resolve(3, "Hyderabadi biryani"))
+    }
+
+    @Test
+    fun dishRecognizer_surfacesTop3CandidatesAndRejectsLowConfidenceNoise() {
+        val palakPaneer = sampleRecipe("r_palak", "Silky Palak Paneer", listOf("dairy"), listOf("paneer", "spinach"))
+        val dalMakhani = sampleRecipe("r_dal", "Creamy Dal Makhani", listOf("dairy"), listOf("lentils", "butter"))
+        val chole = sampleRecipe("r_chole", "Dhaba-Style Chole", emptyList(), listOf("chickpea", "tomato"))
+        val catalog = listOf(palakPaneer, dalMakhani, chole)
+
+        // Medium confidence from 2,024-class food_v1 -> honest non-high-confidence + Top 3 switcher
+        val mediumMatch = OfflineDishRecognizer.identifyDish(
+            visualLabels = listOf("Palak paneer" to 0.41f, "Dal makhani" to 0.24f, "Chole bhature" to 0.19f),
+            ocrText = "",
+            catalog = catalog
+        )
+        assertTrue(mediumMatch != null)
+        assertFalse(mediumMatch!!.isHighConfidence)
+        assertEquals(3, mediumMatch.topCandidates.size)
+        assertEquals("r_palak", mediumMatch.matchingRecipes.first().id)
+
+        // User taps candidate #2 ("Dal makhani") -> re-ranks to Dal Makhani
+        val switched = OfflineDishRecognizer.selectCandidate(
+            candidateLabel = "Dal makhani",
+            confidencePercent = 24,
+            existingCandidates = mediumMatch.topCandidates,
+            catalog = catalog
+        )
+        assertTrue(switched != null)
+        assertEquals("r_dal", switched!!.matchingRecipes.first().id)
+
+        // Low-confidence noise must return null instead of hallucinating a recipe
+        val noise = OfflineDishRecognizer.identifyDish(
+            visualLabels = listOf("__background__" to 0.90f, "Chaudin" to 0.09f),
+            ocrText = "",
+            catalog = catalog
+        )
+        assertNull(noise)
+    }
+
+    @Test
     fun recipeIngredient_scalesQuantitiesWithFractions() {
         val ing = RecipeIngredient("milk", "milk", quantity = 0.5, unit = "cup")
         assertEquals("1 cup milk", ing.formatScaled(2.0))
         assertEquals("¼ cup milk", ing.formatScaled(0.5))
+    }
+
+    @Test
+    fun recipeMatcher_eggAllergyBlocksEggsButKeepsEggplant() {
+        val eggDish = sampleRecipe("r_eggs", "Masala Eggs", listOf("egg"), listOf("egg", "onion"))
+        val eggplantDish = sampleRecipe("r_baingan", "Baingan Bharta", emptyList(), listOf("eggplant", "onion"))
+
+        val ranked = RecipeMatcherEngine.rankRecipes(
+            recipes = listOf(eggDish, eggplantDish),
+            pantry = listOf(PantryItemEntity(name = "Eggplant", normalizedName = "eggplant")),
+            preferences = UserPreferences(allergies = setOf("egg"))
+        )
+
+        assertFalse(ranked.any { it.recipe.id == "r_eggs" })
+        assertTrue(ranked.any { it.recipe.id == "r_baingan" })
+    }
+
+    @Test
+    fun voiceRouter_doesNotMisfireStopAsSubstitution() {
+        assertEquals(VoiceIntent.StopSpeaking, VoiceCommandRouter.parse("no stop"))
+        assertEquals(VoiceIntent.PreviousStep, VoiceCommandRouter.parse("no go back"))
+
+        val validSwap = VoiceCommandRouter.parse("I have no butter")
+        assertTrue(validSwap is VoiceIntent.Substitute)
+        assertEquals("butter", (validSwap as VoiceIntent.Substitute).ingredient)
+    }
+
+    @Test
+    fun dishRecognizer_identifiesPlatedMealAndMenuTextRespectingAllergies() {
+        val pasta = sampleRecipe("r_pasta", "Garlic Butter Parmesan Pasta", listOf("gluten", "dairy"), listOf("pasta", "garlic"))
+        val palakPaneer = sampleRecipe("r_palak", "Silky Palak Paneer", listOf("dairy"), listOf("paneer", "spinach"))
+        val chickpeaCurry = sampleRecipe("r_chole", "Dhaba-Style Chickpea Curry", emptyList(), listOf("chickpea", "tomato"))
+        val catalog = listOf(pasta, palakPaneer, chickpeaCurry)
+
+        val visualMatch = OfflineDishRecognizer.identifyDish(
+            visualLabels = listOf("Spaghetti" to 0.89f),
+            ocrText = "",
+            catalog = catalog
+        )
+        assertTrue(visualMatch != null)
+        assertEquals("r_pasta", visualMatch!!.matchingRecipes.first().id)
+
+        val menuMatch = OfflineDishRecognizer.identifyDish(
+            visualLabels = emptyList(),
+            ocrText = "HOUSE SPECIAL: Silky Palak Paneer - Rs 280",
+            catalog = catalog
+        )
+        assertTrue(menuMatch != null)
+        assertEquals("r_palak", menuMatch!!.matchingRecipes.first().id)
+
+        // With dairy allergy, curry search must exclude Palak Paneer and keep Chickpea Curry
+        val dairyFreeCurry = OfflineDishRecognizer.matchByCategoryKey(
+            categoryKey = "curry",
+            catalog = catalog,
+            allergies = setOf("dairy")
+        )
+        assertTrue(dairyFreeCurry != null)
+        assertFalse(dairyFreeCurry!!.matchingRecipes.any { it.id == "r_palak" })
+        assertTrue(dairyFreeCurry.matchingRecipes.any { it.id == "r_chole" })
     }
 
     private fun sampleRecipe(

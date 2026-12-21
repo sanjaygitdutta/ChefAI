@@ -11,8 +11,9 @@ room = "2.6.1"
 datastore = "1.1.1"
 serializationJson = "1.7.3"
 camerax = "1.4.1"
-mlkitImageLabeling = "17.0.9"
+mlkitImageLabelingCustom = "17.0.3"
 mlkitBarcode = "17.3.0"
+mlkitTextRecognition = "16.0.1"
 splashscreen = "1.0.1"
 coroutines = "1.9.0"
 junit = "4.13.2"
@@ -47,8 +48,9 @@ androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", 
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 
-mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version.ref = "mlkitImageLabeling" }
+mlkit-image-labeling-custom = { group = "com.google.mlkit", name = "image-labeling-custom", version.ref = "mlkitImageLabelingCustom" }
 mlkit-barcode-scanning = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "mlkitBarcode" }
+mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitTextRecognition" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }

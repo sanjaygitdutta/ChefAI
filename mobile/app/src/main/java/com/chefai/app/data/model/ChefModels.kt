@@ -179,7 +179,17 @@ data class UserPreferences(
     val appliances: Set<String> = setOf("stovetop", "oven", "microwave", "no-cook"),
     val persona: ChefPersona = ChefPersona.WARM,
     val autoReadSteps: Boolean = true,
-    val ttsSpeechRate: Float = 1.0f
+    val ttsSpeechRate: Float = 1.0f,
+    val dailyCalorieGoal: Int = 2000,
+    val dailyProteinGoal: Int = 90
+)
+
+data class DailyNutritionSummary(
+    val calories: Int = 0,
+    val proteinGrams: Int = 0,
+    val carbsGrams: Int = 0,
+    val fatGrams: Int = 0,
+    val mealsCount: Int = 0
 )
 
 enum class DeviceAiTier(val title: String, val summary: String) {

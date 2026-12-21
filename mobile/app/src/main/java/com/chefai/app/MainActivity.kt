@@ -18,15 +18,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Kitchen
-import androidx.compose.material.icons.filled.RestaurantMenu
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Kitchen
+import androidx.compose.material.icons.rounded.RestaurantMenu
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,11 +62,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.chefai.app.service.ActiveKitchenTimer
 import com.chefai.app.service.TimerHub
 import com.chefai.app.ui.MainViewModel
 import com.chefai.app.ui.screens.CookAlongScreen
 import com.chefai.app.ui.screens.CookbookScreen
 import com.chefai.app.ui.screens.FridgeScreen
+import com.chefai.app.ui.screens.HomeDashboardScreen
 import com.chefai.app.ui.screens.OnboardingScreen
 import com.chefai.app.ui.screens.RecipeDetailScreen
 import com.chefai.app.ui.screens.RecipesScreen
@@ -75,12 +79,15 @@ import com.chefai.app.ui.theme.ChefAiTheme
 import com.chefai.app.ui.theme.ChefPalette
 
 private object Routes {
+    const val HOME = "home"
     const val FRIDGE = "fridge"
     const val RECIPES = "recipes"
-    const val COOKBOOK = "cookbook"
     const val SHOPPING = "shopping"
+    const val COOKBOOK = "cookbook"
     const val SCANNER = "scanner"
+    const val DISH_SCANNER = "scanner/dish"
     const val SETTINGS = "settings"
+    const val WELCOME_PREVIEW = "welcome_preview"
     const val RECIPE_DETAIL = "recipe/{recipeId}"
     const val COOK_ALONG = "cook/{recipeId}/{servings}"
 
@@ -95,10 +102,10 @@ private data class BottomTab(
 )
 
 private val MAIN_TABS = listOf(
-    BottomTab(Routes.FRIDGE, "Fridge", Icons.Default.Kitchen),
-    BottomTab(Routes.RECIPES, "Recipes", Icons.Default.RestaurantMenu),
-    BottomTab(Routes.COOKBOOK, "Cookbook", Icons.Default.Book),
-    BottomTab(Routes.SHOPPING, "List", Icons.Default.ShoppingCart)
+    BottomTab(Routes.HOME, "Home", Icons.Rounded.Home),
+    BottomTab(Routes.FRIDGE, "Fridge", Icons.Rounded.Kitchen),
+    BottomTab(Routes.RECIPES, "Recipes", Icons.Rounded.RestaurantMenu),
+    BottomTab(Routes.SHOPPING, "List", Icons.Rounded.ShoppingCart)
 )
 
 class MainActivity : ComponentActivity() {
@@ -124,11 +131,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ChefAiRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
-    val preferences by viewModel.preferences.collectAsState()
+    val loadedPreferences by viewModel.preferencesState.collectAsState()
     val pantryItems by viewModel.pantryItems.collectAsState()
+    val allRecipes by viewModel.allRecipes.collectAsState()
     val matchedRecipes by viewModel.matchedRecipes.collectAsState()
     val cookbookRecipes by viewModel.cookbookRecipes.collectAsState()
     val shoppingItems by viewModel.shoppingItems.collectAsState()
+    val todayMealLogs by viewModel.todayMealLogs.collectAsState()
+    val todayNutrition by viewModel.todayNutrition.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val maxMinutes by viewModel.maxMinutesFilter.collectAsState()
     val extraDietary by viewModel.extraDietaryFilters.collectAsState()
@@ -160,6 +170,17 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
         TimerHub.startTimer(context, seconds, label)
     }
 
+    // Wait briefly for DataStore so returning users never see a 1-frame flash of Onboarding
+    val preferences = loadedPreferences
+    if (preferences == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ChefPalette.EspressoBg)
+        )
+        return
+    }
+
     if (!preferences.onboardingCompleted) {
         OnboardingScreen(
             onComplete = { dietary, allergies, skill, servings, appliances, persona ->
@@ -172,111 +193,102 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showMainChrome = currentRoute in MAIN_TABS.map { it.route }
+    val showBottomBar = currentRoute in MAIN_TABS.map { it.route }
+    val showCompactTopBar = currentRoute in listOf(Routes.FRIDGE, Routes.RECIPES, Routes.SHOPPING)
+
+    fun switchToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(Routes.HOME) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Scaffold(
         containerColor = ChefPalette.EspressoBg,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if (showMainChrome) {
-                Column {
+            Column {
+                if (showCompactTopBar) {
+                    val headerTitle = when (currentRoute) {
+                        Routes.FRIDGE -> "My Fridge"
+                        Routes.RECIPES -> "Recipes"
+                        Routes.SHOPPING -> "Shopping List"
+                        else -> "Chef AI"
+                    }
                     TopAppBar(
                         title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("🍳", fontSize = 22.sp)
-                                Column {
-                                    Text(
-                                        "Chef AI",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = ChefPalette.GoldLight,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "${preferences.persona.label} • Offline",
-                                        fontSize = 11.sp,
-                                        color = ChefPalette.MutedSand
-                                    )
-                                }
+                            Column {
+                                Text(
+                                    text = headerTitle,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = ChefPalette.GoldLight
+                                )
+                                Text(
+                                    text = "${preferences.persona.label} • 100% Offline",
+                                    fontSize = 11.sp,
+                                    color = ChefPalette.MutedSand
+                                )
                             }
                         },
                         actions = {
                             IconButton(onClick = { navController.navigate(Routes.SETTINGS) }) {
-                                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = ChefPalette.GoldLight)
+                                Icon(
+                                    Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
+                                    tint = ChefPalette.GoldLight
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = ChefPalette.RoastSurface
                         )
                     )
+                    HorizontalDivider(color = ChefPalette.SubtleBorder, thickness = 1.dp)
+                } else if (currentRoute == Routes.HOME) {
+                    // Preserve clean status bar spacing on Home where the greeting header sits directly on the canvas
+                    Box(modifier = Modifier.statusBarsPadding())
+                }
 
-                    if (activeTimers.isNotEmpty()) {
-                        val nextTimer = activeTimers.first()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    if (nextTimer.isFinished) ChefPalette.FieryRed else ChefPalette.WarmCardElevated
-                                )
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp), tint = ChefPalette.Cream)
-                                Text(
-                                    text = "${nextTimer.label}: ${if (nextTimer.isFinished) "DONE!" else nextTimer.formattedTime()}" +
-                                        if (activeTimers.size > 1) " (+${activeTimers.size - 1} more)" else "",
-                                    color = ChefPalette.Cream,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            IconButton(
-                                onClick = { TimerHub.dismissTimer(context, nextTimer.id) },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ChefPalette.Cream, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
+                if (showBottomBar && activeTimers.isNotEmpty()) {
+                    GlobalTimerBanner(
+                        timers = activeTimers,
+                        onDismiss = { timerId -> TimerHub.dismissTimer(context, timerId) }
+                    )
                 }
             }
         },
         bottomBar = {
-            if (showMainChrome) {
-                NavigationBar(
-                    containerColor = ChefPalette.RoastSurface,
-                    contentColor = ChefPalette.GoldLight
-                ) {
-                    MAIN_TABS.forEach { tab ->
-                        val selected = currentRoute == tab.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                if (!selected) {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(Routes.FRIDGE) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = ChefPalette.EspressoBg,
-                                selectedTextColor = ChefPalette.GoldLight,
-                                indicatorColor = ChefPalette.Gold,
-                                unselectedIconColor = ChefPalette.MutedSand,
-                                unselectedTextColor = ChefPalette.MutedSand
+            if (showBottomBar) {
+                Column {
+                    HorizontalDivider(color = ChefPalette.SubtleBorder, thickness = 1.dp)
+                    NavigationBar(
+                        containerColor = ChefPalette.RoastSurface,
+                        contentColor = ChefPalette.GoldLight,
+                        tonalElevation = 0.dp
+                    ) {
+                        MAIN_TABS.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { if (!selected) switchToTab(tab.route) },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = {
+                                    Text(
+                                        tab.label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = ChefPalette.EspressoBg,
+                                    selectedTextColor = ChefPalette.GoldLight,
+                                    indicatorColor = ChefPalette.Gold,
+                                    unselectedIconColor = ChefPalette.MutedSand,
+                                    unselectedTextColor = ChefPalette.MutedSand
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -289,8 +301,45 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
         ) {
             NavHost(
                 navController = navController,
-                startDestination = Routes.FRIDGE
+                startDestination = Routes.HOME
             ) {
+                composable(Routes.HOME) {
+                    HomeDashboardScreen(
+                        preferences = preferences,
+                        pantryItems = pantryItems,
+                        matchedRecipes = matchedRecipes,
+                        cookbookRecipes = cookbookRecipes,
+                        todayNutrition = todayNutrition,
+                        todayMealLogs = todayMealLogs,
+                        onOpenScanner = { navController.navigate(Routes.SCANNER) },
+                        onOpenDishScanner = { navController.navigate(Routes.DISH_SCANNER) },
+                        onOpenFridge = { switchToTab(Routes.FRIDGE) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenCookbook = { navController.navigate(Routes.COOKBOOK) },
+                        onOpenAllRecipes = {
+                            viewModel.clearRecipeFilters()
+                            switchToTab(Routes.RECIPES)
+                        },
+                        onQuickFilterUnder20 = {
+                            viewModel.applyQuickUnder20Filter()
+                            switchToTab(Routes.RECIPES)
+                        },
+                        onQuickFilterDietary = { tagId ->
+                            viewModel.applyQuickDietaryFilter(tagId)
+                            switchToTab(Routes.RECIPES)
+                        },
+                        onStockStarterFridge = viewModel::stockStarterFridge,
+                        onGenerateCustomRecipe = {
+                            viewModel.generateCustomRecipeFromFridge { newId ->
+                                navController.navigate(Routes.recipeDetail(newId))
+                            }
+                        },
+                        onRecipeClick = { id -> navController.navigate(Routes.recipeDetail(id)) },
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onDeleteMealLog = viewModel::deleteMealLog
+                    )
+                }
+
                 composable(Routes.FRIDGE) {
                     FridgeScreen(
                         pantryItems = pantryItems,
@@ -303,13 +352,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                                 navController.navigate(Routes.recipeDetail(newId))
                             }
                         },
-                        onBrowseMatches = {
-                            navController.navigate(Routes.RECIPES) {
-                                popUpTo(Routes.FRIDGE) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
+                        onBrowseMatches = { switchToTab(Routes.RECIPES) }
                     )
                 }
 
@@ -336,6 +379,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                 composable(Routes.COOKBOOK) {
                     CookbookScreen(
                         recipes = cookbookRecipes,
+                        onBack = { navController.popBackStack() },
                         onRecipeClick = { id -> navController.navigate(Routes.recipeDetail(id)) },
                         onToggleFavorite = viewModel::toggleFavorite
                     )
@@ -354,11 +398,33 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
 
                 composable(Routes.SCANNER) {
                     ScannerScreen(
+                        initialDishMode = false,
+                        recipeCatalog = allRecipes,
+                        userAllergies = preferences.allergies,
                         onBack = { navController.popBackStack() },
+                        onLookupBarcode = { code -> viewModel.lookupSavedBarcode(code) },
+                        onRememberBarcode = { code, name -> viewModel.rememberBarcode(code, name) },
                         onConfirmIngredients = { picked ->
                             viewModel.addPantryItemsBulk(picked)
                             navController.popBackStack()
-                        }
+                        },
+                        onOpenRecipe = { recipeId -> navController.navigate(Routes.recipeDetail(recipeId)) }
+                    )
+                }
+
+                composable(Routes.DISH_SCANNER) {
+                    ScannerScreen(
+                        initialDishMode = true,
+                        recipeCatalog = allRecipes,
+                        userAllergies = preferences.allergies,
+                        onBack = { navController.popBackStack() },
+                        onLookupBarcode = { code -> viewModel.lookupSavedBarcode(code) },
+                        onRememberBarcode = { code, name -> viewModel.rememberBarcode(code, name) },
+                        onConfirmIngredients = { picked ->
+                            viewModel.addPantryItemsBulk(picked)
+                            navController.popBackStack()
+                        },
+                        onOpenRecipe = { recipeId -> navController.navigate(Routes.recipeDetail(recipeId)) }
                     )
                 }
 
@@ -371,7 +437,24 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         onAllergiesChange = viewModel::updateAllergies,
                         onAppliancesChange = viewModel::updateAppliances,
                         onAutoReadChange = viewModel::updateAutoRead,
-                        onSpeechRateChange = viewModel::updateSpeechRate
+                        onSpeechRateChange = viewModel::updateSpeechRate,
+                        onNutritionGoalsChange = viewModel::updateNutritionGoals,
+                        onReplayWelcome = { navController.navigate(Routes.WELCOME_PREVIEW) }
+                    )
+                }
+
+                composable(Routes.WELCOME_PREVIEW) {
+                    OnboardingScreen(
+                        initialDietary = preferences.dietaryTags,
+                        initialAllergies = preferences.allergies,
+                        initialSkill = preferences.skillLevel,
+                        initialServings = preferences.defaultServings,
+                        initialAppliances = preferences.appliances,
+                        initialPersona = preferences.persona,
+                        onComplete = { dietary, allergies, skill, servings, appliances, persona ->
+                            viewModel.completeOnboarding(dietary, allergies, skill, servings, appliances, persona)
+                            navController.popBackStack()
+                        }
                     )
                 }
 
@@ -386,6 +469,13 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         pantryItems = pantryItems,
                         onBack = { navController.popBackStack() },
                         onToggleFavorite = { viewModel.toggleFavorite(id) },
+                        onDeleteCustom = {
+                            viewModel.deleteCustomRecipe(id)
+                            navController.popBackStack()
+                        },
+                        onLogMeal = {
+                            recipe?.let { viewModel.logMeal(it, servings = 1) }
+                        },
                         onStartCookAlong = { servings ->
                             navController.navigate(Routes.cookAlong(id, servings))
                         },
@@ -419,6 +509,54 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GlobalTimerBanner(
+    timers: List<ActiveKitchenTimer>,
+    onDismiss: (String) -> Unit
+) {
+    val nextTimer = timers.first()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (nextTimer.isFinished) ChefPalette.FieryRed else ChefPalette.WarmCardElevated
+            )
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Timer,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = ChefPalette.Cream
+            )
+            Text(
+                text = "${nextTimer.label}: ${if (nextTimer.isFinished) "DONE!" else nextTimer.formattedTime()}" +
+                    if (timers.size > 1) " (+${timers.size - 1} more)" else "",
+                color = ChefPalette.Cream,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp
+            )
+        }
+        IconButton(
+            onClick = { onDismiss(nextTimer.id) },
+            modifier = Modifier.size(24.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Close,
+                contentDescription = "Dismiss",
+                tint = ChefPalette.Cream,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

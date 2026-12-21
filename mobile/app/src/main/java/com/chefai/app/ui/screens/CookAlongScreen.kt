@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -84,6 +85,7 @@ import com.chefai.app.domain.engine.VoiceIntent
 import com.chefai.app.service.ActiveKitchenTimer
 import com.chefai.app.service.ChefSpeaker
 import com.chefai.app.ui.theme.ChefPalette
+import java.util.Locale
 
 @Composable
 fun CookAlongScreen(
@@ -157,8 +159,10 @@ fun CookAlongScreen(
             VoiceIntent.NextStep -> {
                 if (stepIndex < recipe.steps.lastIndex) {
                     stepIndex += 1
-                    val next = recipe.steps[stepIndex]
-                    speakStyled("Step ${stepIndex + 1}. ${next.text}")
+                    if (!preferences.autoReadSteps) {
+                        val next = recipe.steps[stepIndex]
+                        speakStyled("Step ${stepIndex + 1}. ${next.text}")
+                    }
                 } else {
                     onFinishedRecipe()
                     speakStyled("You finished ${recipe.name}! Plate it up and enjoy!", celebration = true)
@@ -167,8 +171,10 @@ fun CookAlongScreen(
             VoiceIntent.PreviousStep -> {
                 if (stepIndex > 0) {
                     stepIndex -= 1
-                    val prev = recipe.steps[stepIndex]
-                    speakStyled("Going back to step ${stepIndex + 1}. ${prev.text}")
+                    if (!preferences.autoReadSteps) {
+                        val prev = recipe.steps[stepIndex]
+                        speakStyled("Going back to step ${stepIndex + 1}. ${prev.text}")
+                    }
                 } else {
                     speakStyled("You are already on step one.")
                 }
@@ -234,12 +240,27 @@ fun CookAlongScreen(
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val heard = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            if (!heard.isNullOrBlank()) {
-                handleCommand(heard)
+        when (result.resultCode) {
+            Activity.RESULT_OK -> {
+                val heard = result.data
+                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                if (!heard.isNullOrBlank()) {
+                    handleCommand(heard)
+                } else {
+                    chefMessage = "Didn't catch that — speak a short command or tap the quick buttons below."
+                }
+            }
+            RecognizerIntent.RESULT_NO_MATCH -> {
+                chefMessage = "Didn't catch that — try saying 'Next', 'Repeat', or 'Set 5 minute timer', or tap the buttons below."
+            }
+            RecognizerIntent.RESULT_NETWORK_ERROR,
+            RecognizerIntent.RESULT_SERVER_ERROR,
+            RecognizerIntent.RESULT_CLIENT_ERROR -> {
+                chefMessage = "Offline voice requires Android's free offline English pack (Android Settings → Voice Input). Meanwhile, tap Next, Repeat, or +5m Timer below!"
+            }
+            RecognizerIntent.RESULT_AUDIO_ERROR -> {
+                chefMessage = "Microphone busy or unavailable — use the quick buttons or type a command below."
             }
         }
     }
@@ -248,13 +269,19 @@ fun CookAlongScreen(
         speaker.silence()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Say: Next, Repeat, Set 5 min timer, Swap egg...")
+        }
+        val hasRecognizer = intent.resolveActivity(context.packageManager) != null
+        if (!hasRecognizer) {
+            chefMessage = "No voice recognizer installed on this phone — use the big Prev / Next / Timer buttons or type below!"
+            return
         }
         runCatching {
             speechLauncher.launch(intent)
         }.onFailure {
-            chefMessage = "Voice recognizer unavailable on this device — use the quick command buttons or type below."
+            chefMessage = "Voice input unavailable offline — tap Next, Repeat, or +5m Timer below."
         }
     }
 
@@ -273,6 +300,7 @@ fun CookAlongScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ChefPalette.EspressoBg)
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -521,6 +549,13 @@ fun CookAlongScreen(
                 leadingIcon = { Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text("+5m Timer") }
             )
+            if (isSpeaking) {
+                AssistChip(
+                    onClick = { handleCommand("stop") },
+                    leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Mute") }
+                )
+            }
         }
 
         // Text Command Fallback (accessible + quiet kitchens)

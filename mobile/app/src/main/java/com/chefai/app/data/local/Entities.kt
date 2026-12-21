@@ -57,3 +57,27 @@ data class ShoppingItemEntity(
     val isChecked: Boolean = false,
     val addedAtMillis: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "barcode_cache")
+data class BarcodeCacheEntity(
+    @PrimaryKey val barcode: String,
+    val ingredientName: String,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "meal_logs",
+    indices = [Index(value = ["epochDay"])]
+)
+data class MealLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val recipeId: String,
+    val recipeName: String,
+    val epochDay: Long,
+    val servings: Int = 1,
+    val calories: Int,
+    val proteinGrams: Int,
+    val carbsGrams: Int,
+    val fatGrams: Int,
+    val loggedAtMillis: Long = System.currentTimeMillis()
+)

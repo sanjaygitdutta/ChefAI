@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -42,6 +43,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import com.chefai.app.ui.components.CuisineArtHeader
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -203,6 +207,7 @@ fun RecipesScreen(
 @Composable
 fun CookbookScreen(
     recipes: List<RecipeDetail>,
+    onBack: (() -> Unit)? = null,
     onRecipeClick: (String) -> Unit,
     onToggleFavorite: (String) -> Unit
 ) {
@@ -214,16 +219,32 @@ fun CookbookScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(
-                "Saved Cookbook",
-                style = MaterialTheme.typography.headlineSmall,
-                color = ChefPalette.GoldLight
-            )
-            Text(
-                "Favorites and Chef Aika custom creations stored locally",
-                style = MaterialTheme.typography.bodyMedium,
-                color = ChefPalette.MutedSand
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = ChefPalette.Cream
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        "Saved Cookbook",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = ChefPalette.GoldLight
+                    )
+                    Text(
+                        "Favorites and Chef Aika custom creations stored locally",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ChefPalette.MutedSand
+                    )
+                }
+            }
         }
 
         if (recipes.isEmpty()) {
@@ -318,86 +339,94 @@ private fun MatchedRecipeCard(
         else -> ChefPalette.MutedSand
     }
 
+    val badgeText = when {
+        match.usesExpiringItems.isNotEmpty() -> "USES EXPIRING • ${match.matchPercent}%"
+        else -> "${match.matchPercent}% MATCH"
+    }
+    val badgeAccent = if (match.usesExpiringItems.isNotEmpty()) ChefPalette.FieryRed else matchColor
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCard),
         border = BorderStroke(
             width = if (match.usesExpiringItems.isNotEmpty()) 1.5.dp else 1.dp,
-            color = if (match.usesExpiringItems.isNotEmpty()) ChefPalette.Amber else ChefPalette.WarmBorder
+            color = if (match.usesExpiringItems.isNotEmpty()) ChefPalette.Amber else ChefPalette.SubtleBorder
         )
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BadgePill("${match.matchPercent}% match", matchColor)
-                    BadgePill(recipe.cuisine, ChefPalette.WarmBorder)
-                    if (match.usesExpiringItems.isNotEmpty()) {
-                        BadgePill("Uses expiring!", ChefPalette.FieryRed)
+        Column {
+            CuisineArtHeader(
+                cuisine = recipe.cuisine,
+                badgeText = badgeText,
+                badgeColor = badgeAccent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(88.dp),
+                trailingContent = {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .clickable(onClick = onToggleFavorite),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (recipe.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (recipe.isFavorite) ChefPalette.FieryRed else ChefPalette.Cream,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
-                IconButton(
-                    onClick = onToggleFavorite,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = if (recipe.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "Favorite",
-                        tint = if (recipe.isFavorite) ChefPalette.FieryRed else ChefPalette.MutedSand
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                text = recipe.name,
-                style = MaterialTheme.typography.headlineSmall,
-                color = ChefPalette.GoldLight
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = recipe.description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ChefPalette.MutedSand,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(Modifier.height(10.dp))
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = recipe.name,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = ChefPalette.GoldLight
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = recipe.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ChefPalette.MutedSand,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                Spacer(Modifier.height(10.dp))
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(14.dp), tint = ChefPalette.Gold)
-                        Spacer(Modifier.width(3.dp))
-                        Text("${recipe.totalMinutes}m", fontSize = 12.sp, color = ChefPalette.Cream)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(14.dp), tint = ChefPalette.Gold)
+                            Spacer(Modifier.width(3.dp))
+                            Text("${recipe.totalMinutes}m", fontSize = 12.sp, color = ChefPalette.Cream)
+                        }
+                        Text("${recipe.caloriesPerServing} kcal", fontSize = 12.sp, color = ChefPalette.Cream)
+                        Text("${recipe.proteinGrams}g P", fontSize = 12.sp, color = ChefPalette.SageGreen)
                     }
-                    Text("${recipe.caloriesPerServing} kcal", fontSize = 12.sp, color = ChefPalette.Cream)
-                    Text("${recipe.proteinGrams}g P", fontSize = 12.sp, color = ChefPalette.SageGreen)
-                }
 
-                if (match.missingIngredients.isEmpty()) {
-                    Text("Ready to cook!", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ChefPalette.SageGreen)
-                } else {
-                    Text(
-                        "Missing ${match.missingIngredients.size}",
-                        fontSize = 12.sp,
-                        color = ChefPalette.Amber
-                    )
+                    if (match.missingIngredients.isEmpty()) {
+                        Text("Ready to cook!", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ChefPalette.SageGreen)
+                    } else {
+                        Text(
+                            "Missing ${match.missingIngredients.size}",
+                            fontSize = 12.sp,
+                            color = ChefPalette.Amber
+                        )
+                    }
                 }
             }
         }

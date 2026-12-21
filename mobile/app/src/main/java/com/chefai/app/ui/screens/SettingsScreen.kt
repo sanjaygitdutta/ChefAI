@@ -25,7 +25,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -58,7 +60,9 @@ fun SettingsScreen(
     onAllergiesChange: (Set<String>) -> Unit,
     onAppliancesChange: (Set<String>) -> Unit,
     onAutoReadChange: (Boolean) -> Unit,
-    onSpeechRateChange: (Float) -> Unit
+    onSpeechRateChange: (Float) -> Unit,
+    onNutritionGoalsChange: (calorieGoal: Int, proteinGoal: Int) -> Unit = { _, _ -> },
+    onReplayWelcome: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val (deviceTier, totalRamGb) = remember { DeviceHardwareInspector.detectTier(context) }
@@ -139,6 +143,49 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Daily Nutrition Goals
+        item {
+            SettingsCard("Daily Nutrition Goals") {
+                Text(
+                    "Daily Calories: ${preferences.dailyCalorieGoal} kcal",
+                    color = ChefPalette.Cream,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = preferences.dailyCalorieGoal.toFloat(),
+                    onValueChange = { value ->
+                        val rounded = (value.toInt() / 50) * 50
+                        onNutritionGoalsChange(rounded, preferences.dailyProteinGoal)
+                    },
+                    valueRange = 1200f..3500f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ChefPalette.Gold,
+                        activeTrackColor = ChefPalette.Gold
+                    )
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Daily Protein Target: ${preferences.dailyProteinGoal}g",
+                    color = ChefPalette.Cream,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = preferences.dailyProteinGoal.toFloat(),
+                    onValueChange = { value ->
+                        val rounded = (value.toInt() / 5) * 5
+                        onNutritionGoalsChange(preferences.dailyCalorieGoal, rounded)
+                    },
+                    valueRange = 50f..220f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ChefPalette.SageGreen,
+                        activeTrackColor = ChefPalette.SageGreen
+                    )
+                )
             }
         }
 
@@ -258,7 +305,7 @@ fun SettingsScreen(
         item {
             SettingsCard("Privacy & Food Safety") {
                 Text(
-                    "Chef AI (${BuildConfig.VERSION_NAME}) requests no internet permission and stores all pantry, recipe, and shopping data strictly on your device.",
+                    "Chef Aika (${BuildConfig.VERSION_NAME}) requests no internet permission and stores all pantry, meal log, recipe, and shopping data strictly on your device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = ChefPalette.Cream
                 )
@@ -268,6 +315,15 @@ fun SettingsScreen(
                     fontSize = 12.sp,
                     color = ChefPalette.MutedSand
                 )
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onReplayWelcome,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ChefPalette.Gold)
+                ) {
+                    Text("Replay Welcome & Setup Tour", color = ChefPalette.GoldLight, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

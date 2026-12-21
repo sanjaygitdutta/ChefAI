@@ -10,16 +10,18 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Runtime permissions (all requested gracefully with in-app rationale) -->
+    <!-- Runtime permissions (minimal Play Store footprint — zero INTERNET, zero RECORD_AUDIO needed) -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- Required on Android 11+ to query on-device SpeechRecognizer & TTS engines -->
+    <!-- Required on Android 11+ to query on-device Speech & TTS engines -->
     <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

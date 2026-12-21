@@ -19,6 +19,7 @@ class ChefSpeaker(
     private var ready = false
     private var rate = 1.0f
     private var engine: TextToSpeech? = null
+    private var pendingMessage: Pair<String, Float>? = null
 
     init {
         engine = TextToSpeech(context.applicationContext) { status ->
@@ -27,6 +28,10 @@ class ChefSpeaker(
                 engine?.language = Locale.US
                 engine?.setSpeechRate(rate)
                 attachUtteranceCallbacks()
+                pendingMessage?.let { (msg, pitch) ->
+                    pendingMessage = null
+                    say(msg, pitch)
+                }
             }
         }
     }
@@ -59,17 +64,23 @@ class ChefSpeaker(
     }
 
     fun say(message: String, pitch: Float = 1.0f) {
-        if (!ready || message.isBlank()) return
+        if (message.isBlank()) return
+        if (!ready) {
+            pendingMessage = message to pitch
+            return
+        }
         engine?.setPitch(pitch.coerceIn(0.75f, 1.3f))
         engine?.speak(message, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
     }
 
     fun silence() {
+        pendingMessage = null
         _isSpeaking.value = false
         engine?.stop()
     }
 
     fun release() {
+        pendingMessage = null
         _isSpeaking.value = false
         engine?.stop()
         engine?.shutdown()

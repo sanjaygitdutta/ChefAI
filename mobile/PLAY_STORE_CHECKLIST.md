@@ -1,6 +1,11 @@
-# Chef AI (`com.chefai.app`) — Google Play Store Launch Guide
+# Chef Aika (`com.chefai.app`) — Google Play Store Launch Guide
 
 This native Android app is **100% offline and on-device** (no backend server, no paid cloud APIs, no login, and no `INTERNET` permission in `AndroidManifest.xml`).
+
+Bundled open-source on-device AI models (Apache 2.0):
+- **Google AIY Vision Food V1 (`food_v1.tflite`)**: 2,024-class plated dish recognition.
+- **Google EfficientNet-Lite0 INT8 (`produce_v1.tflite`)**: Exact fresh produce recognition.
+- **Google ML Kit Text Recognition & Barcode Scanning**: Local label/menu OCR & barcode memory.
 
 ---
 
@@ -37,7 +42,7 @@ Then configure signing in `mobile/app/build.gradle.kts` (reading passwords from 
 
 ### Account & Testing Track
 - [ ] Register Google Play Developer Account ($25 one-time fee).
-- [ ] Create app: **Chef AI** (`com.chefai.app`), Default language, Free app.
+- [ ] Create app: **Chef Aika: Offline Fridge Chef** (`com.chefai.app`), Default language, Free app.
 - [ ] **Closed Testing (Mandatory for personal accounts):** Invite at least **12 testers** who stay opted-in for **14 continuous days** before applying for Production access.
 
 ### Data Safety Form (Simple because v1.0 is 100% Offline!)
@@ -47,8 +52,17 @@ Then configure signing in `mobile/app/build.gradle.kts` (reading passwords from 
   - Pantry items, recipes, and shopping lists are stored locally in Android Room/DataStore.
   - **No web account-deletion portal is required.**
 
+### Pre-Launch Trust & Airplane-Mode QA Checklist (Test on a Real Phone!)
+- [ ] Turn on **Airplane Mode** before opening Chef Aika.
+- [ ] **Label / Receipt Scan**: Scan a spice packet, oats carton, or grocery receipt → verify exact OCR match & confidence badge.
+- [ ] **Produce Scan**: Scan a fresh banana, broccoli, apple, lemon, or bell pepper with Flash toggle → verify Produce AI match; scan a blank carton back → verify it asks to flip to printed label instead of guessing wrong.
+- [ ] **Dish AI Scan**: Snap a plated meal or restaurant menu → verify 2,024-class Food AI + Top-3 candidate switcher + matching recipes.
+- [ ] **Barcode Memory**: Scan any packaged barcode once, name it, then re-scan → verify instant auto-recognition.
+- [ ] **Cook-Along & Timers**: Start a step timer, lock the screen, and verify the live notification ticks down smoothly with zero crash.
+- [ ] **Allergy Guard**: Set an allergy (e.g. `Egg` or `Dairy`) in Settings → verify blocked dishes disappear across Home, Recipes, and Dish AI.
+
 ### App Content & Permissions Declarations
-- **Privacy Policy URL**: Host a simple public page (e.g., GitHub Pages) stating that Chef AI processes camera frames, voice commands, and pantry data strictly on-device and collects zero personal data.
+- **Privacy Policy URL**: Host `docs/privacy-policy.html` via GitHub Pages (`https://sanjaygitdutta.github.io/ChefAI/privacy-policy.html`) stating that Chef Aika processes camera frames, voice commands, and pantry data strictly on-device and collects zero personal data.
 - **Foreground Service Declaration (`specialUse`)**:
   - Subtype: Kitchen countdown timers (`KitchenTimerService`).
   - Video demo for Play reviewers: record a 15-second screen capture starting a recipe step timer and showing the live timer notification while backgrounded.

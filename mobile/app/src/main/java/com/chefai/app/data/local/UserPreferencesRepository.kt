@@ -30,6 +30,8 @@ class UserPreferencesRepository(private val context: Context) {
         val PERSONA = stringPreferencesKey("persona")
         val AUTO_READ_STEPS = booleanPreferencesKey("auto_read_steps")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        val DAILY_CALORIE_GOAL = intPreferencesKey("daily_calorie_goal")
+        val DAILY_PROTEIN_GOAL = intPreferencesKey("daily_protein_goal")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.chefDataStore.data.map { prefs ->
@@ -47,7 +49,9 @@ class UserPreferencesRepository(private val context: Context) {
                 ChefPersona.entries.firstOrNull { it.name == name }
             } ?: ChefPersona.WARM,
             autoReadSteps = prefs[Keys.AUTO_READ_STEPS] ?: true,
-            ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f
+            ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
+            dailyCalorieGoal = prefs[Keys.DAILY_CALORIE_GOAL] ?: 2000,
+            dailyProteinGoal = prefs[Keys.DAILY_PROTEIN_GOAL] ?: 90
         )
     }
 
@@ -102,6 +106,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateSpeechRate(rate: Float) {
         context.chefDataStore.edit { it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.6f, 1.6f) }
+    }
+
+    suspend fun updateNutritionGoals(calorieGoal: Int, proteinGoal: Int) {
+        context.chefDataStore.edit {
+            it[Keys.DAILY_CALORIE_GOAL] = calorieGoal.coerceIn(1000, 5000)
+            it[Keys.DAILY_PROTEIN_GOAL] = proteinGoal.coerceIn(30, 300)
+        }
     }
 
     suspend fun resetAll() {

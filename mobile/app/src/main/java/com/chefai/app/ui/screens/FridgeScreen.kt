@@ -31,7 +31,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -77,6 +79,7 @@ fun FridgeScreen(
     var manualInput by remember { mutableStateOf("") }
     var selectedExpiryDays by remember { mutableStateOf<Int?>(null) }
     var showQuickPicker by remember { mutableStateOf(pantryItems.isEmpty()) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     val todayEpoch = remember { LocalDate.now().toEpochDay() }
     val normalizedExisting = remember(pantryItems) {
@@ -333,7 +336,7 @@ fun FridgeScreen(
                     color = ChefPalette.Cream
                 )
                 if (pantryItems.isNotEmpty()) {
-                    TextButton(onClick = onClearAll) {
+                    TextButton(onClick = { showClearConfirm = true }) {
                         Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp), tint = ChefPalette.FieryRed)
                         Spacer(Modifier.width(4.dp))
                         Text("Clear All", color = ChefPalette.FieryRed, fontSize = 12.sp)
@@ -426,5 +429,34 @@ fun FridgeScreen(
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = ChefPalette.WarmCardElevated,
+            title = { Text("Clear your fridge?", color = ChefPalette.GoldLight) },
+            text = {
+                Text(
+                    "This will remove all ${pantryItems.size} tracked ingredients from your offline pantry.",
+                    color = ChefPalette.Cream
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearAll()
+                    }
+                ) {
+                    Text("Clear All", color = ChefPalette.FieryRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Cancel", color = ChefPalette.MutedSand)
+                }
+            }
+        )
     }
 }

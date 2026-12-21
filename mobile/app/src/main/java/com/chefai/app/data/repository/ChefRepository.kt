@@ -1,7 +1,9 @@
 package com.chefai.app.data.repository
 
 import android.content.Context
+import com.chefai.app.data.local.BarcodeCacheEntity
 import com.chefai.app.data.local.ChefDatabase
+import com.chefai.app.data.local.MealLogEntity
 import com.chefai.app.data.local.PantryItemEntity
 import com.chefai.app.data.local.RecipeEntity
 import com.chefai.app.data.local.ShoppingItemEntity
@@ -40,9 +42,10 @@ class ChefRepository(
     val shoppingItems: Flow<List<ShoppingItemEntity>> = db.shoppingDao().observeAll()
 
     suspend fun seedRecipesIfEmpty() = withContext(Dispatchers.IO) {
-        if (db.recipeDao().count() > 0) return@withContext
         val raw = context.assets.open("recipes_seed.json").bufferedReader().use { it.readText() }
         val seedList = json.decodeFromString<List<SeedRecipe>>(raw)
+        // Skip only if database already holds at least the full bundled catalog (excluding custom recipes)
+        if (db.recipeDao().countSeeded() >= seedList.size) return@withContext
         val entities = seedList.map { seed ->
             RecipeEntity(
                 id = seed.id,
@@ -65,7 +68,47 @@ class ChefRepository(
                 chefTip = seed.chefTip
             )
         }
+        // OnConflictStrategy.IGNORE preserves existing favorites, cooked counts & custom recipes
         db.recipeDao().insertAllIgnore(entities)
+    }
+
+    suspend fun lookupSavedBarcode(barcode: String): String? = withContext(Dispatchers.IO) {
+        db.barcodeCacheDao().findByBarcode(barcode.trim())?.ingredientName
+    }
+
+    suspend fun rememberBarcode(barcode: String, ingredientName: String) = withContext(Dispatchers.IO) {
+        val code = barcode.trim()
+        val label = ingredientName.trim()
+        if (code.isBlank() || label.isBlank()) return@withContext
+        db.barcodeCacheDao().upsert(
+            BarcodeCacheEntity(
+                barcode = code,
+                ingredientName = label.replaceFirstChar { it.uppercase() }
+            )
+        )
+    }
+
+    fun observeMealLogsForDay(epochDay: Long): Flow<List<MealLogEntity>> =
+        db.mealLogDao().observeForDay(epochDay)
+
+    suspend fun logMeal(recipe: RecipeDetail, servings: Int = 1, epochDay: Long) = withContext(Dispatchers.IO) {
+        val safeServings = servings.coerceIn(1, 10)
+        db.mealLogDao().insert(
+            MealLogEntity(
+                recipeId = recipe.id,
+                recipeName = recipe.name,
+                epochDay = epochDay,
+                servings = safeServings,
+                calories = recipe.caloriesPerServing * safeServings,
+                proteinGrams = recipe.proteinGrams * safeServings,
+                carbsGrams = recipe.carbsGrams * safeServings,
+                fatGrams = recipe.fatGrams * safeServings
+            )
+        )
+    }
+
+    suspend fun deleteMealLog(id: Long) = withContext(Dispatchers.IO) {
+        db.mealLogDao().deleteById(id)
     }
 
     suspend fun addPantryItem(

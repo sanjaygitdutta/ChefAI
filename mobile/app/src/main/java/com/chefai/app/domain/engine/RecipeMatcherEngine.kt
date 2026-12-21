@@ -26,17 +26,24 @@ object RecipeMatcherEngine {
             .map { it.normalizedName }
             .toSet()
 
-        val normalizedAllergies = preferences.allergies.map { it.lowercase().trim() }.toSet()
+        val normalizedAllergies = preferences.allergies
+            .map { it.lowercase().trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val allergyPatterns = normalizedAllergies.associateWith { allergy ->
+            Regex("\\b${Regex.escape(allergy)}s?\\b")
+        }
         val query = searchQuery.trim().lowercase()
 
         return recipes
             .asSequence()
             .filter { recipe ->
-                // Hard allergen safety block
+                // Hard allergen safety block using word boundaries so "egg" never blocks "eggplant"
                 val recipeAllergens = recipe.allergens.map { it.lowercase() }.toSet()
                 normalizedAllergies.none { allergy ->
+                    val pattern = allergyPatterns.getValue(allergy)
                     recipeAllergens.contains(allergy) ||
-                        recipe.ingredients.any { it.normalizedName.contains(allergy) }
+                        recipe.ingredients.any { pattern.containsMatchIn(it.normalizedName.lowercase()) }
                 }
             }
             .filter { recipe ->

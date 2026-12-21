@@ -3,11 +3,13 @@ package com.chefai.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.chefai.app.data.local.MealLogEntity
 import com.chefai.app.data.local.PantryItemEntity
 import com.chefai.app.data.local.ShoppingItemEntity
 import com.chefai.app.data.local.UserPreferencesRepository
 import com.chefai.app.data.model.ChefPersona
 import com.chefai.app.data.model.CookingSkill
+import com.chefai.app.data.model.DailyNutritionSummary
 import com.chefai.app.data.model.IngredientCategory
 import com.chefai.app.data.model.MatchedRecipe
 import com.chefai.app.data.model.RecipeDetail
@@ -20,13 +22,18 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 class MainViewModel(
     private val repository: ChefRepository,
     private val prefsRepository: UserPreferencesRepository
 ) : ViewModel() {
+
+    val preferencesState: StateFlow<UserPreferences?> = prefsRepository.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val preferences: StateFlow<UserPreferences> = prefsRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
@@ -34,11 +41,29 @@ class MainViewModel(
     val pantryItems: StateFlow<List<PantryItemEntity>> = repository.pantryItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val allRecipes: StateFlow<List<RecipeDetail>> = repository.allRecipes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val cookbookRecipes: StateFlow<List<RecipeDetail>> = repository.cookbookRecipes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val shoppingItems: StateFlow<List<ShoppingItemEntity>> = repository.shoppingItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val todayEpochDay: Long = LocalDate.now().toEpochDay()
+
+    val todayMealLogs: StateFlow<List<MealLogEntity>> = repository.observeMealLogsForDay(todayEpochDay)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val todayNutrition: StateFlow<DailyNutritionSummary> = todayMealLogs.map { logs ->
+        DailyNutritionSummary(
+            calories = logs.sumOf { it.calories },
+            proteinGrams = logs.sumOf { it.proteinGrams },
+            carbsGrams = logs.sumOf { it.carbsGrams },
+            fatGrams = logs.sumOf { it.fatGrams },
+            mealsCount = logs.size
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyNutritionSummary())
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -97,6 +122,32 @@ class MainViewModel(
         _extraDietaryFilters.value = if (tagId in current) current - tagId else current + tagId
     }
 
+    fun applyQuickUnder20Filter() {
+        _searchQuery.value = ""
+        _extraDietaryFilters.value = emptySet()
+        _maxMinutesFilter.value = 20
+    }
+
+    fun applyQuickDietaryFilter(tagId: String) {
+        _searchQuery.value = ""
+        _maxMinutesFilter.value = null
+        _extraDietaryFilters.value = setOf(tagId)
+    }
+
+    fun clearRecipeFilters() {
+        _searchQuery.value = ""
+        _maxMinutesFilter.value = null
+        _extraDietaryFilters.value = emptySet()
+    }
+
+    fun stockStarterFridge() {
+        val starters = listOf("Eggs", "Onion", "Tomato", "Garlic", "Cheese", "Spinach")
+        viewModelScope.launch {
+            repository.addPantryItemsBulk(starters)
+            _statusBanner.value = "Stocked 6 everyday staples — your top matches are ready!"
+        }
+    }
+
     fun addPantryItem(
         name: String,
         quantity: String? = null,
@@ -113,6 +164,15 @@ class MainViewModel(
         viewModelScope.launch {
             repository.addPantryItemsBulk(names)
             _statusBanner.value = "Added ${names.size} item(s) to your fridge"
+        }
+    }
+
+    suspend fun lookupSavedBarcode(barcode: String): String? =
+        repository.lookupSavedBarcode(barcode)
+
+    fun rememberBarcode(barcode: String, ingredientName: String) {
+        viewModelScope.launch {
+            repository.rememberBarcode(barcode, ingredientName)
         }
     }
 
@@ -154,7 +214,33 @@ class MainViewModel(
     }
 
     fun markCooked(recipeId: String) {
-        viewModelScope.launch { repository.markRecipeCooked(recipeId) }
+        viewModelScope.launch {
+            repository.markRecipeCooked(recipeId)
+            repository.getRecipeById(recipeId)?.let { recipe ->
+                repository.logMeal(recipe, servings = 1, epochDay = LocalDate.now().toEpochDay())
+            }
+        }
+    }
+
+    fun logMeal(recipe: RecipeDetail, servings: Int = 1) {
+        viewModelScope.launch {
+            repository.logMeal(recipe, servings = servings, epochDay = LocalDate.now().toEpochDay())
+            val kcal = recipe.caloriesPerServing * servings
+            val prot = recipe.proteinGrams * servings
+            _statusBanner.value = "Logged ${recipe.name} ($kcal kcal • ${prot}g protein)"
+        }
+    }
+
+    fun deleteMealLog(id: Long) {
+        viewModelScope.launch {
+            repository.deleteMealLog(id)
+        }
+    }
+
+    fun updateNutritionGoals(calorieGoal: Int, proteinGoal: Int) {
+        viewModelScope.launch {
+            prefsRepository.updateNutritionGoals(calorieGoal, proteinGoal)
+        }
     }
 
     fun deleteCustomRecipe(recipeId: String) {

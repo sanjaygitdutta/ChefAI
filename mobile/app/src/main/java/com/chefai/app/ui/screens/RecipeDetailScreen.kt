@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddShoppingCart
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Mic
@@ -58,6 +59,7 @@ import com.chefai.app.data.model.RecipeDetail
 import com.chefai.app.domain.engine.IngredientNormalizer
 import com.chefai.app.domain.engine.IngredientSubstitutionEngine
 import com.chefai.app.domain.engine.SubstitutionAdvice
+import com.chefai.app.ui.components.CuisineArtHeader
 import com.chefai.app.ui.theme.ChefPalette
 
 @Composable
@@ -66,6 +68,8 @@ fun RecipeDetailScreen(
     pantryItems: List<PantryItemEntity>,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onDeleteCustom: (() -> Unit)? = null,
+    onLogMeal: (() -> Unit)? = null,
     onStartCookAlong: (servings: Int) -> Unit,
     onAddMissingToShopping: (List<String>) -> Unit,
     onStartQuickTimer: (seconds: Int, label: String) -> Unit
@@ -84,6 +88,7 @@ fun RecipeDetailScreen(
 
     var desiredServings by remember(recipe.id) { mutableIntStateOf(recipe.servings) }
     var substitutionModal by remember { mutableStateOf<SubstitutionAdvice?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val scale = desiredServings.toDouble() / recipe.servings.coerceAtLeast(1).toDouble()
     val pantrySet = remember(pantryItems) { pantryItems.map { it.normalizedName }.toSet() }
@@ -116,61 +121,111 @@ fun RecipeDetailScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = ChefPalette.Gold
                 )
-                IconButton(onClick = onToggleFavorite) {
-                    Icon(
-                        imageVector = if (recipe.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "Favorite",
-                        tint = if (recipe.isFavorite) ChefPalette.FieryRed else ChefPalette.MutedSand
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (recipe.isCustomGenerated && onDeleteCustom != null) {
+                        IconButton(onClick = { showDeleteConfirm = true }) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Delete custom recipe",
+                                tint = ChefPalette.FieryRed
+                            )
+                        }
+                    }
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            imageVector = if (recipe.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (recipe.isFavorite) ChefPalette.FieryRed else ChefPalette.MutedSand
+                        )
+                    }
                 }
             }
         }
 
-        // Title & Macro Card
+        // Title & Macro Card with Cuisine Artwork Header
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCard),
-                border = BorderStroke(1.dp, ChefPalette.WarmBorder)
+                border = BorderStroke(1.dp, ChefPalette.SubtleBorder)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        recipe.name,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = ChefPalette.GoldLight
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        recipe.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = ChefPalette.Cream
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        MetricTile("Prep", "${recipe.prepMinutes}m")
-                        MetricTile("Cook", "${recipe.cookMinutes}m")
-                        MetricTile("Calories", "${recipe.caloriesPerServing}")
-                        MetricTile("Protein", "${recipe.proteinGrams}g")
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = { onStartCookAlong(desiredServings) },
+                Column {
+                    CuisineArtHeader(
+                        cuisine = recipe.cuisine,
+                        badgeText = "${recipe.totalMinutes} MIN • ${recipe.difficulty.uppercase()}",
+                        badgeColor = ChefPalette.GoldLight,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ChefPalette.Gold,
-                            contentColor = ChefPalette.EspressoBg
+                            .height(104.dp)
+                    )
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            recipe.name,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = ChefPalette.GoldLight
                         )
-                    ) {
-                        Icon(Icons.Default.Mic, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Start Hands-Free Cook-Along", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            recipe.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ChefPalette.Cream
+                        )
+                        if (recipe.allergens.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Contains: ${recipe.allergens.joinToString(", ") { it.replaceFirstChar { ch -> ch.uppercase() } }}",
+                                fontSize = 12.sp,
+                                color = ChefPalette.Amber,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            MetricTile("Calories", "${recipe.caloriesPerServing}")
+                            MetricTile("Protein", "${recipe.proteinGrams}g")
+                            MetricTile("Carbs", "${recipe.carbsGrams}g")
+                            MetricTile("Fat", "${recipe.fatGrams}g")
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { onStartCookAlong(desiredServings) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ChefPalette.Gold,
+                                contentColor = ChefPalette.EspressoBg
+                            )
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Start Hands-Free Cook-Along", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                        if (onLogMeal != null) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onLogMeal,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ChefPalette.SageGreen.copy(alpha = 0.6f))
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = ChefPalette.SageGreen)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Log 1 Serving (${recipe.caloriesPerServing} kcal • ${recipe.proteinGrams}g P)",
+                                    color = ChefPalette.SageGreen,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -379,6 +434,30 @@ fun RecipeDetailScreen(
             confirmButton = {
                 TextButton(onClick = { substitutionModal = null }) {
                     Text("Got it", color = ChefPalette.Gold)
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm && onDeleteCustom != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = ChefPalette.WarmCardElevated,
+            title = { Text("Delete custom recipe?", color = ChefPalette.GoldLight) },
+            text = { Text("Remove \"${recipe.name}\" from your offline cookbook?", color = ChefPalette.Cream) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteCustom()
+                    }
+                ) {
+                    Text("Delete", color = ChefPalette.FieryRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = ChefPalette.MutedSand)
                 }
             }
         )

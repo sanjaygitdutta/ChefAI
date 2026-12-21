@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -16,6 +17,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,18 +29,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -48,40 +62,67 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.chefai.app.data.model.RecipeDetail
+import com.chefai.app.domain.scanner.DetectedGrocery
+import com.chefai.app.domain.scanner.DetectionSource
+import com.chefai.app.domain.scanner.DishRecognitionResult
+import com.chefai.app.domain.scanner.FoodLabelResolver
+import com.chefai.app.domain.scanner.OfflineDishRecognizer
 import com.chefai.app.domain.scanner.OfflineVisionMapper
+import com.chefai.app.ui.components.CuisineArtHeader
 import com.chefai.app.ui.theme.ChefPalette
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.model.LocalModel
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+import com.google.mlkit.vision.label.custom.CustomImageLabelerOptions
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.launch
 
-private enum class ScanMode { INGREDIENTS, BARCODE }
+private enum class ScanMode { SMART_AUTO, IDENTIFY_DISH, BARCODE }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScannerScreen(
+    initialDishMode: Boolean = false,
+    recipeCatalog: List<RecipeDetail> = emptyList(),
+    userAllergies: Set<String> = emptySet(),
     onBack: () -> Unit,
-    onConfirmIngredients: (List<String>) -> Unit
+    onLookupBarcode: suspend (String) -> String? = { null },
+    onRememberBarcode: (barcode: String, name: String) -> Unit = { _, _ -> },
+    onConfirmIngredients: (List<String>) -> Unit,
+    onOpenRecipe: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -89,11 +130,30 @@ fun ScannerScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    var scanMode by remember { mutableStateOf(ScanMode.INGREDIENTS) }
-    var statusText by remember { mutableStateOf("Point at groceries or pick a fridge photo — 100% offline ML Kit") }
+    var scanMode by remember {
+        mutableStateOf(if (initialDishMode) ScanMode.IDENTIFY_DISH else ScanMode.SMART_AUTO)
+    }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
+
+    var statusText by remember(scanMode) {
+        mutableStateOf(
+            when (scanMode) {
+                ScanMode.SMART_AUTO -> "Point at a printed grocery label, receipt, or fresh produce — 100% offline."
+                ScanMode.IDENTIFY_DISH -> "Center a finished meal or menu title to match against 2,000+ dishes offline."
+                ScanMode.BARCODE -> "Personal Barcode Memory: name a barcode once and Chef Aika recognizes it every time after."
+            }
+        )
+    }
     var isScanning by remember { mutableStateOf(false) }
-    var detectedItems by remember { mutableStateOf<List<String>>(emptyList()) }
-    var selectedItems by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var detectedItems by remember { mutableStateOf<List<DetectedGrocery>>(emptyList()) }
+    var selectedNames by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var possibleMatches by remember { mutableStateOf<List<DetectedGrocery>>(emptyList()) }
+    var dishResult by remember { mutableStateOf<DishRecognitionResult?>(null) }
+    var manualDraft by remember { mutableStateOf("") }
+
+    var pendingBarcodeToName by remember { mutableStateOf<String?>(null) }
+    var barcodeLabelDraft by remember { mutableStateOf("") }
 
     val imageCapture = remember {
         ImageCapture.Builder()
@@ -101,66 +161,193 @@ fun ScannerScreen(
             .build()
     }
 
-    val labeler = remember {
-        ImageLabeling.getClient(
-            ImageLabelerOptions.Builder().setConfidenceThreshold(0.55f).build()
-        )
+    // Dual specialized on-device TFLite models (100% offline, Apache-2.0, zero cloud cost)
+    val foodLabelResolver = remember { FoodLabelResolver.fromAssets(context) }
+    val foodDishLabeler = remember {
+        val model = LocalModel.Builder().setAssetFilePath("food_v1.tflite").build()
+        val options = CustomImageLabelerOptions.Builder(model)
+            .setConfidenceThreshold(0.15f)
+            .setMaxResultCount(5)
+            .build()
+        ImageLabeling.getClient(options)
+    }
+    val produceLabeler = remember {
+        val model = LocalModel.Builder().setAssetFilePath("produce_v1.tflite").build()
+        val options = CustomImageLabelerOptions.Builder(model)
+            .setConfidenceThreshold(0.30f)
+            .setMaxResultCount(5)
+            .build()
+        ImageLabeling.getClient(options)
+    }
+    val textRecognizer = remember {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
     val barcodeScanner = remember { BarcodeScanning.getClient() }
 
     DisposableEffect(Unit) {
         onDispose {
-            labeler.close()
+            foodDishLabeler.close()
+            produceLabeler.close()
+            textRecognizer.close()
             barcodeScanner.close()
         }
     }
 
-    fun mergeDetections(newItems: List<String>, emptyMessage: String) {
+    fun mergeNewDetections(newItems: List<DetectedGrocery>, emptyMessage: String) {
         isScanning = false
         if (newItems.isEmpty()) {
             statusText = emptyMessage
             return
         }
-        val combined = OfflineVisionMapper.deduplicateWithPantry(detectedItems + newItems)
-        detectedItems = combined
-        selectedItems = selectedItems + newItems
-        statusText = "Detected ${newItems.size} item(s). Tap chips below to select and add!"
+        val merged = OfflineVisionMapper.mergeDetections(detectedItems, newItems)
+        detectedItems = merged
+        selectedNames = selectedNames + newItems.map { it.name }
+
+        val ocrCount = newItems.count { it.source == DetectionSource.LABEL_OCR }
+        val visCount = newItems.count { it.source == DetectionSource.VISUAL_AI }
+        val bcCount = newItems.count { it.source == DetectionSource.BARCODE_MEMORY }
+        val summaryParts = buildList {
+            if (ocrCount > 0) add("$ocrCount from label OCR")
+            if (visCount > 0) add("$visCount from Produce AI")
+            if (bcCount > 0) add("$bcCount from saved barcode")
+        }
+        statusText = "Spotted ${newItems.size} item(s)" +
+            if (summaryParts.isNotEmpty()) " (${summaryParts.joinToString(", ")})." else "."
+    }
+
+    fun addManualItem() {
+        val cleaned = manualDraft.trim()
+        if (cleaned.isEmpty()) return
+        val formatted = cleaned.split(Regex("\\s+")).joinToString(" ") { word ->
+            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
+        val entry = DetectedGrocery(formatted, DetectionSource.MANUAL, 1.0f)
+        detectedItems = OfflineVisionMapper.mergeDetections(detectedItems, listOf(entry))
+        selectedNames = selectedNames + formatted
+        manualDraft = ""
+        statusText = "Added $formatted to your scan list."
     }
 
     fun analyzeInputImage(image: InputImage, onFinally: () -> Unit = {}) {
-        if (scanMode == ScanMode.BARCODE) {
-            barcodeScanner.process(image)
-                .addOnSuccessListener { barcodes ->
-                    val found = barcodes.mapNotNull { it.rawValue }
-                        .map { OfflineVisionMapper.describeBarcode(it) }
-                    mergeDetections(found, "No barcode spotted — hold steady in good light.")
-                }
-                .addOnFailureListener {
-                    isScanning = false
-                    statusText = "Barcode scan failed. Try another angle."
-                }
-                .addOnCompleteListener { onFinally() }
-        } else {
-            labeler.process(image)
-                .addOnSuccessListener { labels ->
-                    val pairs = labels.map { it.text to it.confidence }
-                    val mapped = OfflineVisionMapper.mapImageLabels(pairs)
-                    mergeDetections(
-                        mapped,
-                        "Couldn't spot specific ingredients clearly. Move closer or try Gallery photo."
-                    )
-                }
-                .addOnFailureListener {
-                    isScanning = false
-                    statusText = "On-device scan error. Try again."
-                }
-                .addOnCompleteListener { onFinally() }
+        when (scanMode) {
+            ScanMode.BARCODE -> {
+                barcodeScanner.process(image)
+                    .addOnSuccessListener { barcodes ->
+                        val rawCodes = barcodes.mapNotNull { it.rawValue?.trim() }.filter { it.isNotEmpty() }
+                        if (rawCodes.isEmpty()) {
+                            isScanning = false
+                            statusText = "No barcode spotted — hold barcode horizontally inside the box or turn on Flash."
+                            return@addOnSuccessListener
+                        }
+                        scope.launch {
+                            val remembered = mutableListOf<DetectedGrocery>()
+                            var firstUnknown: String? = null
+                            for (code in rawCodes) {
+                                val savedName = onLookupBarcode(code)
+                                if (savedName != null) {
+                                    remembered += DetectedGrocery(
+                                        name = savedName,
+                                        source = DetectionSource.BARCODE_MEMORY,
+                                        barcode = code
+                                    )
+                                } else if (firstUnknown == null) {
+                                    firstUnknown = code
+                                }
+                            }
+                            if (remembered.isNotEmpty()) mergeNewDetections(remembered, "") else isScanning = false
+                            if (firstUnknown != null) {
+                                pendingBarcodeToName = firstUnknown
+                                barcodeLabelDraft = ""
+                                statusText = "New barcode ($firstUnknown) — name it once to remember it offline forever!"
+                            }
+                        }
+                    }
+                    .addOnFailureListener {
+                        isScanning = false
+                        statusText = "Barcode scan failed. Try better light or another angle."
+                    }
+                    .addOnCompleteListener { onFinally() }
+            }
+
+            ScanMode.IDENTIFY_DISH -> {
+                val ocrTask = textRecognizer.process(image)
+                val dishTask = foodDishLabeler.process(image)
+                Tasks.whenAllComplete(ocrTask, dishTask)
+                    .addOnCompleteListener {
+                        val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
+                        val resolvedLabels = if (dishTask.isSuccessful) {
+                            dishTask.result.orEmpty().mapNotNull { label ->
+                                val cleanName = foodLabelResolver.resolve(label.index, label.text)
+                                if (cleanName != null) cleanName to label.confidence else null
+                            }
+                        } else emptyList()
+
+                        val identified = OfflineDishRecognizer.identifyDish(
+                            visualLabels = resolvedLabels,
+                            ocrText = rawText,
+                            catalog = recipeCatalog,
+                            allergies = userAllergies
+                        )
+                        isScanning = false
+                        dishResult = identified
+                        statusText = when {
+                            identified == null ->
+                                "Couldn't identify this dish clearly — center 1 plated meal in good light, try Flash, or tap a dish style below."
+                            identified.isHighConfidence ->
+                                "Identified: ${identified.detectedLabel} (${identified.confidencePercent}% confidence)."
+                            else ->
+                                "Not 100% sure — top guess is ${identified.detectedLabel} (${identified.confidencePercent}%). Tap the right dish below!"
+                        }
+                        onFinally()
+                    }
+            }
+
+            ScanMode.SMART_AUTO -> {
+                val ocrTask = textRecognizer.process(image)
+                val produceTask = produceLabeler.process(image)
+                Tasks.whenAllComplete(ocrTask, produceTask)
+                    .addOnCompleteListener {
+                        val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
+                        val rawProduceLabels = if (produceTask.isSuccessful) {
+                            produceTask.result.orEmpty().map { it.text to it.confidence }
+                        } else emptyList()
+
+                        val outcome = OfflineVisionMapper.analyzeFridgeScan(
+                            rawOcrText = rawText,
+                            visualLabels = rawProduceLabels
+                        )
+                        possibleMatches = outcome.possibleMatches
+
+                        when {
+                            outcome.confidentItems.isNotEmpty() -> {
+                                mergeNewDetections(outcome.confidentItems, "")
+                            }
+                            outcome.possibleMatches.isNotEmpty() -> {
+                                isScanning = false
+                                statusText = "Not 100% sure — tap a possible match below to confirm, or scan the printed label."
+                            }
+                            outcome.sawUnreadablePackage -> {
+                                isScanning = false
+                                statusText = "Looks like a package — turn the printed front label toward the camera, try Flash, or use Barcode mode."
+                            }
+                            else -> {
+                                isScanning = false
+                                statusText = "Couldn't read a label or exact produce match — try turning on Flash, holding 1 item closer, or type it below."
+                            }
+                        }
+                        onFinally()
+                    }
+            }
         }
     }
 
     fun captureFromCamera() {
         isScanning = true
-        statusText = if (scanMode == ScanMode.BARCODE) "Reading barcode offline..." else "Analyzing frame on-device..."
+        statusText = when (scanMode) {
+            ScanMode.BARCODE -> "Reading barcode offline..."
+            ScanMode.IDENTIFY_DISH -> "Running 2,024-class offline Food AI + menu OCR..."
+            ScanMode.SMART_AUTO -> "Running offline Label OCR + Produce AI..."
+        }
         val executor = ContextCompat.getMainExecutor(context)
         imageCapture.takePicture(
             executor,
@@ -191,7 +378,7 @@ fun ScannerScreen(
     ) { granted ->
         hasCameraPermission = granted
         if (!granted) {
-            statusText = "Camera denied — you can still scan photos from your Gallery!"
+            statusText = "Camera denied — you can still scan photos from your Gallery or type items below!"
         }
     }
 
@@ -200,7 +387,11 @@ fun ScannerScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             isScanning = true
-            statusText = "Scanning selected photo on-device..."
+            statusText = if (scanMode == ScanMode.IDENTIFY_DISH) {
+                "Analyzing dish photo with 2,024-class Food AI..."
+            } else {
+                "Scanning photo offline..."
+            }
             runCatching {
                 InputImage.fromFilePath(context, uri)
             }.onSuccess { input ->
@@ -216,6 +407,7 @@ fun ScannerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ChefPalette.EspressoBg)
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -228,31 +420,45 @@ fun ScannerScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ChefPalette.Cream)
             }
-            Text("Offline Fridge Scanner", style = MaterialTheme.typography.headlineSmall, color = ChefPalette.GoldLight)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Chef Aika Scanner", style = MaterialTheme.typography.headlineSmall, color = ChefPalette.GoldLight)
+                Text("Label OCR • 2,024-Dish AI • Barcode Memory", fontSize = 11.sp, color = ChefPalette.MutedSand)
+            }
             Spacer(Modifier.width(40.dp))
         }
 
-        // Mode switcher
+        // 3 Honest Mode Switcher Pills
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
-                selected = scanMode == ScanMode.INGREDIENTS,
-                onClick = { scanMode = ScanMode.INGREDIENTS },
-                leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Ingredients") },
+                selected = scanMode == ScanMode.SMART_AUTO,
+                onClick = { scanMode = ScanMode.SMART_AUTO },
+                leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = { Text("Label / Food", fontSize = 11.5.sp, maxLines = 1) },
                 modifier = Modifier.weight(1f),
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = ChefPalette.Gold,
+                    selectedLabelColor = ChefPalette.EspressoBg
+                )
+            )
+            FilterChip(
+                selected = scanMode == ScanMode.IDENTIFY_DISH,
+                onClick = { scanMode = ScanMode.IDENTIFY_DISH },
+                leadingIcon = { Icon(Icons.Rounded.Restaurant, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = { Text("Dish AI", fontSize = 11.5.sp, maxLines = 1) },
+                modifier = Modifier.weight(1f),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = ChefPalette.Amber,
                     selectedLabelColor = ChefPalette.EspressoBg
                 )
             )
             FilterChip(
                 selected = scanMode == ScanMode.BARCODE,
                 onClick = { scanMode = ScanMode.BARCODE },
-                leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                label = { Text("Barcode") },
+                leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = { Text("Barcode", fontSize = 11.5.sp, maxLines = 1) },
                 modifier = Modifier.weight(1f),
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = ChefPalette.Gold,
@@ -261,13 +467,14 @@ fun ScannerScreen(
             )
         }
 
-        // Camera Viewport or Permission Card
+        // Camera Viewport with Framing Guide & Flash Toggle
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(290.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(ChefPalette.WarmCard),
+                .height(272.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(ChefPalette.WarmCard)
+                .border(1.dp, ChefPalette.SubtleBorder, RoundedCornerShape(22.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (hasCameraPermission) {
@@ -275,24 +482,104 @@ fun ScannerScreen(
                     context = context,
                     lifecycleOwner = lifecycleOwner,
                     imageCapture = imageCapture,
+                    torchEnabled = torchEnabled,
+                    onFlashAvailabilityChanged = { hasFlashUnit = it },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Top-left engine badge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(ChefPalette.EspressoBg.copy(alpha = 0.76f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = when (scanMode) {
+                            ScanMode.SMART_AUTO -> "OFFLINE OCR + PRODUCE AI"
+                            ScanMode.IDENTIFY_DISH -> "OFFLINE 2,024-DISH FOOD AI"
+                            ScanMode.BARCODE -> "OFFLINE BARCODE MEMORY"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (scanMode == ScanMode.IDENTIFY_DISH) ChefPalette.GoldLight else ChefPalette.SageGreen
+                    )
+                }
+
+                // Top-right Flash / Torch toggle (crucial for dim kitchens & fridges!)
+                if (hasFlashUnit) {
+                    IconButton(
+                        onClick = { torchEnabled = !torchEnabled },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (torchEnabled) ChefPalette.Gold else ChefPalette.EspressoBg.copy(alpha = 0.76f)
+                            )
+                    ) {
+                        Icon(
+                            imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                            contentDescription = if (torchEnabled) "Turn Flash Off" else "Turn Flash On",
+                            tint = if (torchEnabled) ChefPalette.EspressoBg else ChefPalette.GoldLight,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                // Centered framing box to guide clean single-item / dish shots
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .height(if (scanMode == ScanMode.BARCODE) 110.dp else 155.dp)
+                        .border(
+                            width = 1.8.dp,
+                            color = (if (scanMode == ScanMode.IDENTIFY_DISH) ChefPalette.Amber else ChefPalette.Gold)
+                                .copy(alpha = 0.8f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                )
+
+                // Bottom framing hint strip
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp, start = 14.dp, end = 14.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(ChefPalette.EspressoBg.copy(alpha = 0.78f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = when (scanMode) {
+                            ScanMode.SMART_AUTO -> "Center 1 printed label or fresh item inside box"
+                            ScanMode.IDENTIFY_DISH -> "Center 1 plated dish or menu title inside box"
+                            ScanMode.BARCODE -> "Align barcode horizontally inside box"
+                        },
+                        fontSize = 10.5.sp,
+                        color = ChefPalette.Cream,
+                        textAlign = TextAlign.Center
+                    )
+                }
             } else {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("📷", fontSize = 38.sp)
+                    Text("📷", fontSize = 36.sp)
                     Text(
-                        "Camera access stays 100% on-device",
+                        "Camera stays 100% on-device",
                         style = MaterialTheme.typography.titleMedium,
                         color = ChefPalette.GoldLight
                     )
                     Text(
-                        "Chef AI scans food and barcodes locally with ML Kit. No photos are ever uploaded.",
+                        "Scan grocery labels, fresh produce, plated meals, or barcodes locally. No photos ever leave your phone.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = ChefPalette.MutedSand
+                        color = ChefPalette.MutedSand,
+                        textAlign = TextAlign.Center
                     )
                     Button(
                         onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
@@ -327,13 +614,20 @@ fun ScannerScreen(
                     .height(50.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ChefPalette.Gold,
+                    containerColor = if (scanMode == ScanMode.IDENTIFY_DISH) ChefPalette.Amber else ChefPalette.Gold,
                     contentColor = ChefPalette.EspressoBg
                 )
             ) {
                 Icon(Icons.Default.CameraAlt, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(if (isScanning) "Scanning..." else "Scan Now", fontWeight = FontWeight.Bold)
+                Text(
+                    text = when {
+                        isScanning -> "Analyzing..."
+                        scanMode == ScanMode.IDENTIFY_DISH -> "Identify Dish"
+                        else -> "Scan Now"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             OutlinedButton(
@@ -351,61 +645,383 @@ fun ScannerScreen(
             ) {
                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = ChefPalette.GoldLight)
                 Spacer(Modifier.width(6.dp))
-                Text("Gallery Photo", color = ChefPalette.GoldLight)
+                Text(
+                    if (scanMode == ScanMode.IDENTIFY_DISH) "Meal Photo" else "Gallery / Receipt",
+                    color = ChefPalette.GoldLight
+                )
             }
         }
 
-        // Detected Chips Tray
-        if (detectedItems.isNotEmpty()) {
+        // === IDENTIFY DISH MODE RESULTS ===
+        if (scanMode == ScanMode.IDENTIFY_DISH) {
+            dishResult?.let { result ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCardElevated),
+                    border = BorderStroke(
+                        1.dp,
+                        if (result.isHighConfidence) ChefPalette.SageGreen else ChefPalette.Amber
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    result.sourceHint.uppercase(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (result.isHighConfidence) ChefPalette.SageGreen else ChefPalette.Amber
+                                )
+                                Text(
+                                    result.detectedLabel,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = ChefPalette.GoldLight
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        (if (result.isHighConfidence) ChefPalette.SageGreen else ChefPalette.Amber)
+                                            .copy(alpha = 0.2f)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    "${result.confidencePercent}%",
+                                    color = if (result.isHighConfidence) ChefPalette.SageGreen else ChefPalette.GoldLight,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        // Honest Top-3 candidate switcher whenever alternatives exist
+                        if (result.topCandidates.size > 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    if (result.isHighConfidence) "Other close matches (tap to switch):"
+                                    else "Not 100% sure — tap the right dish:",
+                                    fontSize = 11.5.sp,
+                                    color = ChefPalette.MutedSand
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    result.topCandidates.forEach { cand ->
+                                        val isCurrent = cand.label.equals(result.detectedLabel, ignoreCase = true)
+                                        FilterChip(
+                                            selected = isCurrent,
+                                            onClick = {
+                                                dishResult = OfflineDishRecognizer.selectCandidate(
+                                                    candidateLabel = cand.label,
+                                                    confidencePercent = cand.confidencePercent,
+                                                    existingCandidates = result.topCandidates,
+                                                    catalog = recipeCatalog,
+                                                    allergies = userAllergies
+                                                )
+                                                statusText = "Switched to ${cand.label}."
+                                            },
+                                            label = { Text("${cand.label} (${cand.confidencePercent}%)", fontSize = 11.5.sp) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = ChefPalette.Gold,
+                                                selectedLabelColor = ChefPalette.EspressoBg
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (result.matchingRecipes.isEmpty()) {
+                            Text(
+                                "Spotted \"${result.detectedLabel}\", though we don't have an exact match in our 412 offline recipes yet (or your allergy guard hid it). Pick a similar dish style below!",
+                                fontSize = 12.5.sp,
+                                color = ChefPalette.MutedSand
+                            )
+                        } else {
+                            Text(
+                                "Tap a matching recipe to see full ingredients, calories & step-by-step instructions:",
+                                fontSize = 12.sp,
+                                color = ChefPalette.MutedSand
+                            )
+
+                            result.matchingRecipes.forEach { recipe ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenRecipe(recipe.id) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCard),
+                                    border = BorderStroke(1.dp, ChefPalette.SubtleBorder)
+                                ) {
+                                    Column {
+                                        CuisineArtHeader(
+                                            cuisine = recipe.cuisine,
+                                            badgeText = "${recipe.caloriesPerServing} KCAL • ${recipe.proteinGrams}G PROTEIN",
+                                            badgeColor = ChefPalette.GoldLight,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(54.dp)
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(recipe.name, style = MaterialTheme.typography.titleSmall, color = ChefPalette.Cream, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${recipe.totalMinutes}m • ${recipe.ingredients.size} ingredients", fontSize = 12.sp, color = ChefPalette.MutedSand)
+                                            }
+                                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Open recipe", tint = ChefPalette.Gold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick-Pick Dish Style Browser
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCard),
-                border = BorderStroke(1.dp, ChefPalette.Gold)
+                colors = CardDefaults.cardColors(containerColor = ChefPalette.RoastSurface),
+                border = BorderStroke(1.dp, ChefPalette.SubtleBorder)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Tap items to keep (${selectedItems.size} selected)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ChefPalette.GoldLight
-                    )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Or Tap What Kind of Dish You See", style = MaterialTheme.typography.titleSmall, color = ChefPalette.GoldLight)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        detectedItems.forEach { item ->
-                            val picked = item in selectedItems
+                        OfflineDishRecognizer.quickDishCategories.forEach { (label, key) ->
                             FilterChip(
-                                selected = picked,
+                                selected = dishResult?.detectedLabel?.contains(label, ignoreCase = true) == true,
                                 onClick = {
-                                    selectedItems = if (picked) selectedItems - item else selectedItems + item
+                                    dishResult = OfflineDishRecognizer.matchByCategoryKey(
+                                        categoryKey = key,
+                                        catalog = recipeCatalog,
+                                        allergies = userAllergies
+                                    )
+                                    statusText = "Showing closest $label recipes & nutrition!"
                                 },
-                                label = { Text(item) },
+                                label = { Text(label, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ChefPalette.SageGreen,
+                                    selectedContainerColor = ChefPalette.Amber,
                                     selectedLabelColor = ChefPalette.EspressoBg
                                 )
                             )
                         }
                     }
-
-                    Button(
-                        onClick = { onConfirmIngredients(selectedItems.toList()) },
-                        enabled = selectedItems.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ChefPalette.SageGreen,
-                            contentColor = ChefPalette.EspressoBg
+                }
+            }
+        } else {
+            // === POSSIBLE (MEDIUM-CONFIDENCE) MATCHES — UNSELECTED BY DEFAULT ===
+            if (possibleMatches.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = ChefPalette.RoastSurface),
+                    border = BorderStroke(1.dp, ChefPalette.Amber.copy(alpha = 0.6f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Not 100% Sure — Tap If This Is Right",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ChefPalette.GoldLight
                         )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            possibleMatches.forEach { candidate ->
+                                val alreadyAdded = candidate.name in selectedNames
+                                FilterChip(
+                                    selected = alreadyAdded,
+                                    onClick = {
+                                        detectedItems = OfflineVisionMapper.mergeDetections(detectedItems, listOf(candidate))
+                                        selectedNames = selectedNames + candidate.name
+                                        possibleMatches = possibleMatches.filterNot { it.name == candidate.name }
+                                    },
+                                    label = { Text("+ ${candidate.name} (${candidate.confidencePercent}%)") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = ChefPalette.SageGreen,
+                                        selectedLabelColor = ChefPalette.EspressoBg
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // === CONFIRMED DETECTED ITEMS ===
+            if (detectedItems.isNotEmpty()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCard),
+                    border = BorderStroke(1.dp, ChefPalette.Gold)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Confirmed Items (${selectedNames.size} selected — tap to uncheck)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ChefPalette.GoldLight
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            detectedItems.forEach { item ->
+                                val picked = item.name in selectedNames
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = {
+                                        selectedNames = if (picked) selectedNames - item.name else selectedNames + item.name
+                                    },
+                                    label = {
+                                        val suffix = if (item.source == DetectionSource.MANUAL || item.source == DetectionSource.BARCODE_MEMORY) {
+                                            item.source.badge
+                                        } else {
+                                            "${item.source.badge} ${item.confidencePercent}%"
+                                        }
+                                        Text("${item.name} • $suffix", fontSize = 12.sp)
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = ChefPalette.SageGreen,
+                                        selectedLabelColor = ChefPalette.EspressoBg
+                                    )
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = { onConfirmIngredients(selectedNames.toList()) },
+                            enabled = selectedNames.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ChefPalette.SageGreen,
+                                contentColor = ChefPalette.EspressoBg
+                            )
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add ${selectedNames.size} Item(s) to Fridge", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // === ZERO-FRICTION INLINE MANUAL ADD (NEVER LEAVE USERS STUCK!) ===
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = ChefPalette.RoastSurface),
+                border = BorderStroke(1.dp, ChefPalette.SubtleBorder)
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Missed an unpackaged item? Add it in 1 second",
+                        fontSize = 12.sp,
+                        color = ChefPalette.MutedSand
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add ${selectedItems.size} Item(s) to Fridge", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = manualDraft,
+                            onValueChange = { manualDraft = it },
+                            placeholder = { Text("e.g. Onion, Eggs, Paneer, Tomato...", fontSize = 13.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { addManualItem() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ChefPalette.Gold,
+                                unfocusedBorderColor = ChefPalette.WarmBorder
+                            )
+                        )
+                        Button(
+                            onClick = { addManualItem() },
+                            enabled = manualDraft.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ChefPalette.Gold,
+                                contentColor = ChefPalette.EspressoBg
+                            )
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add item")
+                        }
                     }
                 }
             }
         }
+    }
+
+    pendingBarcodeToName?.let { code ->
+        AlertDialog(
+            onDismissRequest = { pendingBarcodeToName = null },
+            containerColor = ChefPalette.WarmCardElevated,
+            title = { Text("Save to Barcode Memory", color = ChefPalette.GoldLight) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Because Chef Aika runs 100% offline, name barcode $code once — it will be recognized automatically every time you scan it again.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ChefPalette.Cream
+                    )
+                    OutlinedTextField(
+                        value = barcodeLabelDraft,
+                        onValueChange = { barcodeLabelDraft = it },
+                        placeholder = { Text("e.g. Paneer, Greek Yogurt, Oats") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ChefPalette.Gold,
+                            unfocusedBorderColor = ChefPalette.WarmBorder
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = barcodeLabelDraft.trim()
+                        if (cleaned.isNotEmpty()) {
+                            onRememberBarcode(code, cleaned)
+                            val entry = DetectedGrocery(
+                                name = cleaned.replaceFirstChar { it.uppercase() },
+                                source = DetectionSource.BARCODE_MEMORY,
+                                barcode = code
+                            )
+                            mergeNewDetections(listOf(entry), "")
+                        }
+                        pendingBarcodeToName = null
+                    }
+                ) {
+                    Text("Save & Add", color = ChefPalette.Gold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBarcodeToName = null }) {
+                    Text("Cancel", color = ChefPalette.MutedSand)
+                }
+            }
+        )
     }
 }
 
@@ -414,9 +1030,20 @@ private fun CameraPreviewBox(
     context: Context,
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     imageCapture: ImageCapture,
+    torchEnabled: Boolean,
+    onFlashAvailabilityChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val previewView = remember { PreviewView(context) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+
+    LaunchedEffect(boundCamera, torchEnabled) {
+        boundCamera?.let { cam ->
+            if (cam.cameraInfo.hasFlashUnit()) {
+                cam.cameraControl.enableTorch(torchEnabled)
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, imageCapture) {
         val future = ProcessCameraProvider.getInstance(context)
@@ -427,17 +1054,22 @@ private fun CameraPreviewBox(
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                val camera = provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
                     imageCapture
                 )
+                boundCamera = camera
+                onFlashAvailabilityChanged(camera.cameraInfo.hasFlashUnit())
             }
         }
         future.addListener(listener, ContextCompat.getMainExecutor(context))
         onDispose {
-            runCatching { future.get().unbindAll() }
+            runCatching {
+                boundCamera?.cameraControl?.enableTorch(false)
+                future.get().unbindAll()
+            }
         }
     }
 

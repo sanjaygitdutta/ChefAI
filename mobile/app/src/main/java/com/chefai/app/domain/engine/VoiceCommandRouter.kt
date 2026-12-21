@@ -43,8 +43,8 @@ object VoiceCommandRouter {
             return VoiceIntent.SwitchPersona(ChefPersona.PRO_CHEF)
         }
 
-        // 3. Substitutions
-        val subRegex = Regex("(?:substitute|swap|replace|instead of|no|out of|don't have|dont have)\\s+(?:for\\s+)?([a-z\\s]{2,25})")
+        // 3. Substitutions (word-bounded so "no stop" or "no wait" never misfires as a swap)
+        val subRegex = Regex("\\b(?:substitute|swap|replace|instead of|out of|i have no|no more|don't have|dont have)\\s+(?:for\\s+)?([a-z\\s]{2,25})")
         subRegex.find(text)?.let { match ->
             val target = match.groupValues[1]
                 .replace(Regex("\\b(any|some|the|a|an|please|here)\\b"), "")

@@ -35,4 +35,5 @@ mobile/build/
 *.aab
 *.jks
 *.keystore
+mobile/app/src/main/assets/*.tflite
 
