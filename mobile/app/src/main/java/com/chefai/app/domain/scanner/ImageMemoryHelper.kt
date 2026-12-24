@@ -3,12 +3,14 @@ package com.chefai.app.domain.scanner
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.media.ExifInterface
 import android.net.Uri
+import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
 
 /**
- * Pure-Kotlin sampling math kept cleanly testable on the JVM without Android dependencies.
+ * Pure-Kotlin sampling & rotation math kept cleanly testable on the JVM.
  */
 object ImageSamplingMath {
     /**
@@ -27,30 +29,119 @@ object ImageSamplingMath {
         }
         return sample.coerceAtLeast(1)
     }
+
+    /**
+     * Normalizes any sensor/EXIF angle to one of ML Kit's strictly accepted {0, 90, 180, 270} degrees.
+     */
+    fun normalizeMlKitRotation(degrees: Int): Int {
+        val mod = ((degrees % 360) + 360) % 360
+        return when {
+            mod in 45..134 -> 90
+            mod in 135..224 -> 180
+            mod in 225..314 -> 270
+            else -> 0
+        }
+    }
 }
 
 /**
- * Memory-safe Gallery image loader for ML Kit.
+ * Memory-safe, OEM-compatible image decoder for both CameraX ImageCapture (JPEG/YUV)
+ * and Android Gallery URIs.
  *
- * Prevents 40–190 MB temporary bitmap memory spikes when users pick 12–50 MP camera photos
- * by decoding downsampled bitmaps capped at 1280px (ARGB_8888 as required by ML Kit) with
- * EXIF orientation preserved and returning an explicit cleanup callback to recycle immediately.
+ * Returns a downsampled ARGB_8888 Bitmap (<= 1280px) plus normalized ML Kit rotation so
+ * callers can construct independent [InputImage.fromBitmap] instances for parallel ML Kit
+ * engines (OCR + Food AI / Produce AI) with zero shared ByteBuffer corruption or
+ * ImageFormat.JPEG IllegalArgumentExceptions.
  */
 object ImageMemoryHelper {
 
-    data class DecodedScanInput(
-        val inputImage: InputImage,
-        val recycle: () -> Unit
+    data class DecodedScanBitmap(
+        val bitmap: Bitmap,
+        val rotationDegrees: Int
+    ) {
+        fun createInputImage(): InputImage = InputImage.fromBitmap(bitmap, rotationDegrees)
+
+        fun recycle() {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    /**
+     * Extracts raw bytes from a CameraX [ImageProxy] quickly so [ImageProxy.close] can be called
+     * immediately without stalling the camera pipeline, then decodes a downsampled ARGB_8888 Bitmap.
+     */
+    data class CapturedFrameBytes(
+        val jpegBytes: ByteArray?,
+        val fallbackBitmap: Bitmap?,
+        val rotationDegrees: Int
     )
+
+    fun extractFrameFromProxy(proxy: ImageProxy): CapturedFrameBytes {
+        val rotation = ImageSamplingMath.normalizeMlKitRotation(proxy.imageInfo.rotationDegrees)
+        return try {
+            if (proxy.format == ImageFormat.JPEG && proxy.planes.isNotEmpty()) {
+                val buffer = proxy.planes[0].buffer
+                buffer.rewind()
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                CapturedFrameBytes(jpegBytes = bytes, fallbackBitmap = null, rotationDegrees = rotation)
+            } else {
+                // CameraX 1.4 built-in YUV/RGB -> ARGB_8888 conversion fallback
+                val bmp = runCatching { proxy.toBitmap() }.getOrNull()
+                CapturedFrameBytes(jpegBytes = null, fallbackBitmap = bmp, rotationDegrees = rotation)
+            }
+        } finally {
+            runCatching { proxy.close() }
+        }
+    }
+
+    /**
+     * Decodes [CapturedFrameBytes] off the main thread into a <= [maxDimension]px ARGB_8888 Bitmap.
+     */
+    fun decodeCapturedFrame(
+        frame: CapturedFrameBytes,
+        maxDimension: Int = 1280
+    ): DecodedScanBitmap? = runCatching {
+        val bytes = frame.jpegBytes
+        if (bytes != null && bytes.isNotEmpty()) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val sample = ImageSamplingMath.computeInSampleSize(
+                srcWidth = bounds.outWidth,
+                srcHeight = bounds.outHeight,
+                maxDimension = maxDimension
+            )
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return@runCatching null
+            return@runCatching DecodedScanBitmap(decoded, frame.rotationDegrees)
+        }
+
+        val fallback = frame.fallbackBitmap ?: return@runCatching null
+        val maxSide = maxOf(fallback.width, fallback.height)
+        if (maxSide > maxDimension && maxSide > 0) {
+            val ratio = maxDimension.toFloat() / maxSide.toFloat()
+            val newW = (fallback.width * ratio).toInt().coerceAtLeast(1)
+            val newH = (fallback.height * ratio).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(fallback, newW, newH, true)
+            if (scaled != fallback && !fallback.isRecycled) fallback.recycle()
+            DecodedScanBitmap(scaled, frame.rotationDegrees)
+        } else {
+            DecodedScanBitmap(fallback, frame.rotationDegrees)
+        }
+    }.getOrNull()
 
     fun loadDownsampledForMlKit(
         context: Context,
         uri: Uri,
         maxDimension: Int = 1280
-    ): DecodedScanInput? = runCatching {
+    ): DecodedScanBitmap? = runCatching {
         val resolver = context.contentResolver
 
-        // 1. Read EXIF rotation without decoding pixels
         val rotationDegrees = resolver.openInputStream(uri)?.use { stream ->
             val exif = ExifInterface(stream)
             when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
@@ -61,7 +152,6 @@ object ImageMemoryHelper {
             }
         } ?: 0
 
-        // 2. Measure dimensions without allocating pixels
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
@@ -74,7 +164,6 @@ object ImageMemoryHelper {
             maxDimension = maxDimension
         )
 
-        // 3. Decode downsampled ARGB_8888 bitmap (~3–5 MB max instead of 48–190 MB)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -83,13 +172,9 @@ object ImageMemoryHelper {
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return@runCatching null
 
-        DecodedScanInput(
-            inputImage = InputImage.fromBitmap(bitmap, rotationDegrees),
-            recycle = {
-                if (!bitmap.isRecycled) {
-                    bitmap.recycle()
-                }
-            }
+        DecodedScanBitmap(
+            bitmap = bitmap,
+            rotationDegrees = ImageSamplingMath.normalizeMlKitRotation(rotationDegrees)
         )
     }.getOrNull()
 }

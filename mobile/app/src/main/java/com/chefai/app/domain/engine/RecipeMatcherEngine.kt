@@ -33,31 +33,34 @@ object RecipeMatcherEngine {
         val allergyPatterns = normalizedAllergies.associateWith { allergy ->
             Regex("\\b${Regex.escape(allergy)}s?\\b")
         }
+        val activeDietaryLower = activeDietaryFilters.map { it.lowercase() }
+        val appliancesLower = preferences.appliances.map { it.lowercase() }.toSet()
         val query = searchQuery.trim().lowercase()
 
         return recipes
             .asSequence()
             .filter { recipe ->
-                // Hard allergen safety block using word boundaries so "egg" never blocks "eggplant"
-                val recipeAllergens = recipe.allergens.map { it.lowercase() }.toSet()
-                normalizedAllergies.none { allergy ->
-                    val pattern = allergyPatterns.getValue(allergy)
-                    recipeAllergens.contains(allergy) ||
-                        recipe.ingredients.any { pattern.containsMatchIn(it.normalizedName.lowercase()) }
+                if (normalizedAllergies.isEmpty()) true
+                else {
+                    // Hard allergen safety block using word boundaries so "egg" never blocks "eggplant"
+                    normalizedAllergies.none { allergy ->
+                        val pattern = allergyPatterns.getValue(allergy)
+                        recipe.allergens.any { it.equals(allergy, ignoreCase = true) } ||
+                            recipe.ingredients.any { pattern.containsMatchIn(it.normalizedName.lowercase()) }
+                    }
                 }
             }
             .filter { recipe ->
                 // Dietary tag filter
-                if (activeDietaryFilters.isEmpty()) true
-                else {
-                    val tags = recipe.dietaryTags.map { it.lowercase() }.toSet()
-                    activeDietaryFilters.all { required -> tags.contains(required.lowercase()) }
+                if (activeDietaryLower.isEmpty()) true
+                else activeDietaryLower.all { required ->
+                    recipe.dietaryTags.any { it.equals(required, ignoreCase = true) }
                 }
             }
             .filter { recipe ->
                 // Appliance compatibility
-                if (preferences.appliances.isEmpty()) true
-                else recipe.appliances.any { it.lowercase() in preferences.appliances }
+                if (appliancesLower.isEmpty()) true
+                else recipe.appliances.any { it.lowercase() in appliancesLower }
             }
             .filter { recipe ->
                 maxMinutes == null || recipe.totalMinutes <= maxMinutes

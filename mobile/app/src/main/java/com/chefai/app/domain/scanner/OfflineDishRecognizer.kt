@@ -323,8 +323,8 @@ object OfflineDishRecognizer {
 
         // Gather expanded culinary family keywords for any dish family present in the query
         val familyWeights = mutableMapOf<String, Double>()
-        for ((familyKey, related) in dishKeywordFamilies) {
-            if (Regex("\\b${Regex.escape(familyKey)}").containsMatchIn(lowerQuery)) {
+        for ((_, regex, related) in compiledFamilyMatchers) {
+            if (regex.containsMatchIn(lowerQuery)) {
                 related.forEachIndexed { idx, kw ->
                     val w = if (idx == 0) 42.0 else 22.0
                     familyWeights[kw] = (familyWeights[kw] ?: 0.0) + w
@@ -379,16 +379,24 @@ object OfflineDishRecognizer {
         return scored
     }
 
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val compiledFamilyMatchers: List<Triple<String, Regex, List<String>>> by lazy {
+        dishKeywordFamilies.entries
+            .sortedByDescending { it.key.length }
+            .map { (k, related) -> Triple(k, Regex("\\b${Regex.escape(k)}"), related) }
+    }
+
     private fun extractKeywords(text: String): Set<String> =
         text.lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .split(Regex("\\s+"))
+            .replace(NON_ALNUM_REGEX, " ")
+            .split(MULTI_SPACE_REGEX)
             .filter { it.length >= 3 && it !in stopWords }
             .toSet()
 
     private fun formatDishName(raw: String): String =
         raw.trim()
-            .split(Regex("\\s+"))
+            .split(MULTI_SPACE_REGEX)
             .joinToString(" ") { word ->
                 word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
             }

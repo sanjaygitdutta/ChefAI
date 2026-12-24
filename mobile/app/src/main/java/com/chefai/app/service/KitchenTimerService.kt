@@ -152,21 +152,31 @@ class KitchenTimerService : Service() {
         TimerHub.ensureChannels(this)
         val notification = buildOngoingNotification(TimerHub.timers.value)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                ONGOING_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(ONGOING_NOTIFICATION_ID, notification)
+        // Guard against ForegroundServiceStartNotAllowedException / OEM notification restrictions on Android 12-15
+        val startedForeground = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    ONGOING_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(ONGOING_NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!startedForeground) {
+            // Keep ticking cleanly via TimerHub even if OS blocked foreground notification
+            startTickingIfNeeded(postNotifications = false)
+            return START_NOT_STICKY
         }
 
-        startTickingIfNeeded()
+        startTickingIfNeeded(postNotifications = true)
         return START_NOT_STICKY
     }
 
-    private fun startTickingIfNeeded() {
+    private fun startTickingIfNeeded(postNotifications: Boolean = true) {
         if (tickerJob?.isActive == true) return
         tickerJob = serviceScope.launch {
             val nm = getSystemService(NotificationManager::class.java)
@@ -174,20 +184,26 @@ class KitchenTimerService : Service() {
                 delay(1_000L)
                 val current = TimerHub.timers.value
                 if (current.isEmpty()) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                     break
                 }
 
                 val finishedNow = TimerHub.tickOneSecond()
-                finishedNow.forEach { fireDoneAlert(it) }
+                if (postNotifications) {
+                    finishedNow.forEach { fireDoneAlert(it) }
+                }
 
                 val updated = TimerHub.timers.value
-                nm?.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(updated))
+                if (postNotifications) {
+                    runCatching {
+                        nm?.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(updated))
+                    }
+                }
 
                 if (updated.all { it.isFinished }) {
                     // Keep alerts visible, release ongoing ticker
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                     break
                 }
@@ -242,7 +258,9 @@ class KitchenTimerService : Service() {
             .setContentIntent(openIntent)
             .build()
 
-        nm.notify(timer.id.hashCode(), alert)
+        runCatching {
+            nm.notify(timer.id.hashCode(), alert)
+        }
     }
 
     override fun onDestroy() {

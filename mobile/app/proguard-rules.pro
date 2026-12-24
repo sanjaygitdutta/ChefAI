@@ -21,3 +21,9 @@
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
+
+# Keep ML Kit Custom Image Labeling & LocalModel classes intact under R8
+-keep class com.google.mlkit.common.model.** { *; }
+-keep class com.google.mlkit.vision.label.** { *; }
+-keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.mlkit.vision.barcode.** { *; }

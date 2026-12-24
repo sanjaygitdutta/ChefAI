@@ -21,16 +21,24 @@ import com.chefai.app.domain.engine.DailyKitchenPlanner
 import com.chefai.app.domain.engine.GroceryPulse
 import com.chefai.app.domain.engine.OfflineRecipeGeneratorEngine
 import com.chefai.app.domain.engine.RecipeMatcherEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class MainViewModel(
     private val repository: ChefRepository,
     private val prefsRepository: UserPreferencesRepository
@@ -54,9 +62,19 @@ class MainViewModel(
     val shoppingItems: StateFlow<List<ShoppingItemEntity>> = repository.shoppingItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val todayEpochDay: Long = LocalDate.now().toEpochDay()
+    // Reactive current date so keeping the app open overnight refreshes Today's Nutrition & Daily Plan cleanly
+    private val _currentEpochDay = MutableStateFlow(LocalDate.now().toEpochDay())
+    val currentEpochDay: StateFlow<Long> = _currentEpochDay.asStateFlow()
 
-    val todayMealLogs: StateFlow<List<MealLogEntity>> = repository.observeMealLogsForDay(todayEpochDay)
+    fun refreshCurrentDay() {
+        val now = LocalDate.now().toEpochDay()
+        if (_currentEpochDay.value != now) {
+            _currentEpochDay.value = now
+        }
+    }
+
+    val todayMealLogs: StateFlow<List<MealLogEntity>> = _currentEpochDay
+        .flatMapLatest { day -> repository.observeMealLogsForDay(day) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val todayNutrition: StateFlow<DailyNutritionSummary> = todayMealLogs.map { logs ->
@@ -82,10 +100,10 @@ class MainViewModel(
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     val matchedRecipes: StateFlow<List<MatchedRecipe>> = combine(
-        repository.allRecipes,
+        allRecipes,
         pantryItems,
         preferences,
-        _searchQuery,
+        _searchQuery.debounce(150).distinctUntilChanged(),
         _maxMinutesFilter,
         _extraDietaryFilters
     ) { values ->
@@ -107,37 +125,54 @@ class MainViewModel(
             maxMinutes = maxMins,
             searchQuery = query
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val groceryPulse: StateFlow<GroceryPulse> = combine(
         pantryItems,
         shoppingItems,
-        matchedRecipes
-    ) { pantry, shopping, matched ->
+        matchedRecipes,
+        _currentEpochDay
+    ) { pantry, shopping, matched, today ->
         DailyKitchenPlanner.buildGroceryPulse(
             pantry = pantry,
             shoppingItems = shopping,
             matchedRecipes = matched,
-            todayEpochDay = LocalDate.now().toEpochDay()
+            todayEpochDay = today
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroceryPulse())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroceryPulse())
 
     val dailyDietaryPlan: StateFlow<DailyDietaryPlan> = combine(
         allRecipes,
         pantryItems,
         preferences,
         todayNutrition,
-        groceryPulse
-    ) { recipes, pantry, prefs, nutrition, pulse ->
+        groceryPulse,
+        _currentEpochDay
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val recipes = values[0] as List<RecipeDetail>
+        @Suppress("UNCHECKED_CAST")
+        val pantry = values[1] as List<PantryItemEntity>
+        val prefs = values[2] as UserPreferences
+        val nutrition = values[3] as DailyNutritionSummary
+        val pulse = values[4] as GroceryPulse
+        val today = values[5] as Long
+
         DailyKitchenPlanner.buildDailyDietaryPlan(
             allRecipes = recipes,
             pantry = pantry,
             preferences = prefs,
             todayNutrition = nutrition,
             pulse = pulse,
-            todayEpochDay = LocalDate.now().toEpochDay()
+            todayEpochDay = today
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyDietaryPlan())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyDietaryPlan())
 
     fun clearBanner() {
         _statusBanner.value = null
@@ -189,8 +224,11 @@ class MainViewModel(
         category: IngredientCategory? = null,
         expiryEpochDay: Long? = null
     ) {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return
         viewModelScope.launch {
-            repository.addPantryItem(name, quantity, unit, category, expiryEpochDay)
+            repository.addPantryItem(cleaned, quantity, unit, category, expiryEpochDay)
+            _statusBanner.value = "Added ${cleaned.replaceFirstChar { it.uppercase() }} to your fridge"
         }
     }
 

@@ -324,6 +324,13 @@ object OfflineVisionMapper {
         "milk can", "pill bottle", "plastic bag", "grocery bag", "packaging", "box", "jar", "bottle"
     )
 
+    // Pre-compiled OCR word-boundary matchers (zero per-scan Regex allocations)
+    private val compiledOcrMatchers: List<Pair<Regex, String>> by lazy {
+        ocrKeywordToIngredient.map { (kw, display) ->
+            Regex("\\b${Regex.escape(kw)}\\b") to display
+        }
+    }
+
     /**
      * Extracts real grocery ingredients from on-device OCR text printed on packages, bottles, or receipts.
      */
@@ -341,8 +348,7 @@ object OfflineVisionMapper {
         val combinedText = cleanedLines.joinToString(" | ")
 
         val found = linkedMapOf<String, DetectedGrocery>()
-        for ((keyword, displayName) in ocrKeywordToIngredient) {
-            val regex = Regex("\\b${Regex.escape(keyword)}\\b")
+        for ((regex, displayName) in compiledOcrMatchers) {
             if (regex.containsMatchIn(combinedText)) {
                 val norm = IngredientNormalizer.normalize(displayName)
                 if (norm !in found) {

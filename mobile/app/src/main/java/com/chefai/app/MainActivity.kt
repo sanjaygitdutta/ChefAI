@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,6 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -132,6 +136,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ChefAiRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Refresh current day on app resume so midnight rollover updates Nutrition & Daily Picks automatically
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshCurrentDay()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val loadedPreferences by viewModel.preferencesState.collectAsState()
     val pantryItems by viewModel.pantryItems.collectAsState()
     val allRecipes by viewModel.allRecipes.collectAsState()
@@ -222,7 +239,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         Routes.FRIDGE -> "My Fridge"
                         Routes.RECIPES -> "Recipes"
                         Routes.SHOPPING -> "Shopping List"
-                        else -> "Chef AI"
+                        else -> "Chef Aika"
                     }
                     TopAppBar(
                         title = {
@@ -381,6 +398,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                 composable(Routes.RECIPES) {
                     RecipesScreen(
                         matchedRecipes = matchedRecipes,
+                        isCatalogLoading = allRecipes.isEmpty(),
                         pantryCount = pantryItems.size,
                         searchQuery = searchQuery,
                         maxMinutesFilter = maxMinutes,

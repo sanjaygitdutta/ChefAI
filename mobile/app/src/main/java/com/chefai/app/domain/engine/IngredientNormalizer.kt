@@ -1,8 +1,14 @@
 package com.chefai.app.domain.engine
 
 import com.chefai.app.data.model.IngredientCategory
+import java.util.concurrent.ConcurrentHashMap
 
 object IngredientNormalizer {
+
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val normalizeCache = ConcurrentHashMap<String, String>(512)
+    private const val MAX_CACHE_SIZE = 4_000
 
     private val synonymMap = mapOf(
         // Vegetables & Produce
@@ -167,11 +173,35 @@ object IngredientNormalizer {
         )
     )
 
+    // Pre-compiled ONCE at startup (longest phrase first) — zero per-call Regex allocations!
+    private val compiledAliasMatchers: List<Pair<Regex, String>> by lazy {
+        synonymMap.entries
+            .filter { it.key.length >= 4 }
+            .sortedByDescending { it.key.length }
+            .map { (alias, canonical) ->
+                Regex("\\b${Regex.escape(alias)}\\b") to canonical
+            }
+    }
+
+    private val singularExceptions = setOf("oats", "peas", "hummus", "couscous", "lentils")
+
     fun normalize(raw: String): String {
+        if (raw.isEmpty()) return ""
+        normalizeCache[raw]?.let { return it }
+
+        val result = computeNormalized(raw)
+        if (normalizeCache.size >= MAX_CACHE_SIZE) {
+            normalizeCache.clear()
+        }
+        normalizeCache[raw] = result
+        return result
+    }
+
+    private fun computeNormalized(raw: String): String {
         val cleaned = raw
             .lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(NON_ALNUM_REGEX, " ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
         if (cleaned.isEmpty()) return ""
 
@@ -180,18 +210,19 @@ object IngredientNormalizer {
         val singular = toSingular(cleaned)
         synonymMap[singular]?.let { return it }
 
-        // Prefer longer phrase aliases first so "coconut milk" beats "milk" and "peanut butter" beats "butter"
-        val sortedAliases = synonymMap.entries.sortedByDescending { it.key.length }
-        for ((alias, canonical) in sortedAliases) {
-            if (alias.length >= 4 && Regex("\\b${Regex.escape(alias)}\\b").containsMatchIn(cleaned)) {
-                return canonical
+        // Only run multi-word alias regexes when input has a space or is long enough to contain an alias
+        if (cleaned.length >= 4) {
+            for ((regex, canonical) in compiledAliasMatchers) {
+                if (regex.containsMatchIn(cleaned)) {
+                    return canonical
+                }
             }
         }
         return singular
     }
 
     private fun toSingular(word: String): String {
-        if (word in setOf("oats", "peas", "hummus", "couscous", "lentils")) {
+        if (word in singularExceptions) {
             return if (word == "lentils") "lentil" else word
         }
         return when {

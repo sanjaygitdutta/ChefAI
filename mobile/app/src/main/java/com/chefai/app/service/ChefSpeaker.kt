@@ -22,15 +22,27 @@ class ChefSpeaker(
     private var pendingMessage: Pair<String, Float>? = null
 
     init {
-        engine = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ready = true
-                engine?.language = Locale.US
-                engine?.setSpeechRate(rate)
-                attachUtteranceCallbacks()
-                pendingMessage?.let { (msg, pitch) ->
-                    pendingMessage = null
-                    say(msg, pitch)
+        runCatching {
+            engine = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ready = true
+                    runCatching {
+                        val tts = engine ?: return@runCatching
+                        // Prefer device default English/locale so Indian/UK/global phones speak reliably offline
+                        val preferred = listOf(Locale.getDefault(), Locale.ENGLISH, Locale.US)
+                        for (loc in preferred) {
+                            val res = tts.setLanguage(loc)
+                            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                                break
+                            }
+                        }
+                        tts.setSpeechRate(rate)
+                        attachUtteranceCallbacks()
+                    }
+                    pendingMessage?.let { (msg, pitch) ->
+                        pendingMessage = null
+                        say(msg, pitch)
+                    }
                 }
             }
         }
@@ -60,7 +72,7 @@ class ChefSpeaker(
 
     fun updateRate(newRate: Float) {
         rate = newRate.coerceIn(0.6f, 1.6f)
-        if (ready) engine?.setSpeechRate(rate)
+        if (ready) runCatching { engine?.setSpeechRate(rate) }
     }
 
     fun say(message: String, pitch: Float = 1.0f) {
@@ -69,21 +81,25 @@ class ChefSpeaker(
             pendingMessage = message to pitch
             return
         }
-        engine?.setPitch(pitch.coerceIn(0.75f, 1.3f))
-        engine?.speak(message, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        runCatching {
+            engine?.setPitch(pitch.coerceIn(0.75f, 1.3f))
+            engine?.speak(message, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        }
     }
 
     fun silence() {
         pendingMessage = null
         _isSpeaking.value = false
-        engine?.stop()
+        runCatching { engine?.stop() }
     }
 
     fun release() {
         pendingMessage = null
         _isSpeaking.value = false
-        engine?.stop()
-        engine?.shutdown()
+        runCatching {
+            engine?.stop()
+            engine?.shutdown()
+        }
         engine = null
     }
 }

@@ -10,8 +10,7 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Runtime permissions (minimal Play Store footprint — strip transitive ML Kit INTERNET telemetry) -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Runtime permissions (minimal Play Store footprint — zero RECORD_AUDIO, zero cloud APIs) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />

@@ -66,7 +66,7 @@ jobs:
 
       - name: Rename APK for release
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v1.4.0}"
+          TAG_NAME="${GITHUB_REF_NAME:-v1.4.1}"
           cp mobile/app/build/outputs/apk/release/app-release.apk "ChefAika-${TAG_NAME}.apk"
           ls -lh "ChefAika-${TAG_NAME}.apk"
 
@@ -84,7 +84,8 @@ jobs:
           body: |
             ## Chef Aika — Offline Android Kitchen Companion (`com.chefai.app`)
 
-            - **100% offline & on-device** — zero cloud APIs, zero login, zero `INTERNET` permission
+            - **100% offline & on-device** — zero cloud APIs, zero login, zero user accounts (works smoothly in Airplane Mode)
+            - **Stability & Smoothness Hardening (`v1.4.1`)** — eliminated main-thread ANRs/scroll stutter, fixed real-device camera scanning (`TextureView`, JPEG bitmap pipeline, R8 ML Kit keep rules), hardened Android 12–15 timer notifications & global TTS voice, fixed midnight daily-log rollover, and added custom recipe allergen inference
             - **Redesigned Photo-First Welcome & Home Dashboard** — bundled dark-editorial studio food photography across all 10 cuisines, instant-alive diet-safe starter staples, and a streamlined 5-section layout
             - **Live Grocery Status & 1-Click Post-Cook Check-In** — real-time In Stock / Running Low / Need to Buy pulse, automatic post-cook stock check-in, and Smart "Buy Next" recipe-unlock tips
             - **Daily Personalized Dietary Suggestions** — fresh daily light & main meal picks tailored to your diet, allergies, remaining protein/calories, and expiring items, plus an optional offline daily reminder

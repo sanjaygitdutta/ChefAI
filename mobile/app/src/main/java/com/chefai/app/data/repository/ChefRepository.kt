@@ -16,6 +16,7 @@ import com.chefai.app.data.model.StockStatus
 import com.chefai.app.domain.engine.IngredientNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -32,45 +33,47 @@ class ChefRepository(
 
     val pantryItems: Flow<List<PantryItemEntity>> = db.pantryDao().observeAll()
 
-    val allRecipes: Flow<List<RecipeDetail>> = db.recipeDao().observeAll().map { list ->
-        list.map { it.toDetail() }
-    }
+    val allRecipes: Flow<List<RecipeDetail>> = db.recipeDao().observeAll()
+        .map { list -> list.map { it.toDetail() } }
+        .flowOn(Dispatchers.Default)
 
-    val cookbookRecipes: Flow<List<RecipeDetail>> = db.recipeDao().observeCookbook().map { list ->
-        list.map { it.toDetail() }
-    }
+    val cookbookRecipes: Flow<List<RecipeDetail>> = db.recipeDao().observeCookbook()
+        .map { list -> list.map { it.toDetail() } }
+        .flowOn(Dispatchers.Default)
 
     val shoppingItems: Flow<List<ShoppingItemEntity>> = db.shoppingDao().observeAll()
 
     suspend fun seedRecipesIfEmpty() = withContext(Dispatchers.IO) {
-        val raw = context.assets.open("recipes_seed.json").bufferedReader().use { it.readText() }
-        val seedList = json.decodeFromString<List<SeedRecipe>>(raw)
-        // Skip only if database already holds at least the full bundled catalog (excluding custom recipes)
-        if (db.recipeDao().countSeeded() >= seedList.size) return@withContext
-        val entities = seedList.map { seed ->
-            RecipeEntity(
-                id = seed.id,
-                name = seed.name,
-                description = seed.description,
-                cuisine = seed.cuisine,
-                difficulty = seed.difficulty,
-                prepMinutes = seed.prepMinutes,
-                cookMinutes = seed.cookMinutes,
-                servings = seed.servings,
-                caloriesPerServing = seed.caloriesPerServing,
-                proteinGrams = seed.proteinGrams,
-                carbsGrams = seed.carbsGrams,
-                fatGrams = seed.fatGrams,
-                dietaryTagsCsv = seed.dietaryTags.joinToString(","),
-                allergensCsv = seed.allergens.joinToString(","),
-                appliancesCsv = seed.appliances.joinToString(","),
-                ingredientsJson = json.encodeToString(seed.ingredients),
-                stepsJson = json.encodeToString(seed.steps),
-                chefTip = seed.chefTip
-            )
+        runCatching {
+            val raw = context.assets.open("recipes_seed.json").bufferedReader().use { it.readText() }
+            val seedList = json.decodeFromString<List<SeedRecipe>>(raw)
+            // Skip only if database already holds at least the full bundled catalog (excluding custom recipes)
+            if (db.recipeDao().countSeeded() >= seedList.size) return@runCatching
+            val entities = seedList.map { seed ->
+                RecipeEntity(
+                    id = seed.id,
+                    name = seed.name,
+                    description = seed.description,
+                    cuisine = seed.cuisine,
+                    difficulty = seed.difficulty,
+                    prepMinutes = seed.prepMinutes,
+                    cookMinutes = seed.cookMinutes,
+                    servings = seed.servings,
+                    caloriesPerServing = seed.caloriesPerServing,
+                    proteinGrams = seed.proteinGrams,
+                    carbsGrams = seed.carbsGrams,
+                    fatGrams = seed.fatGrams,
+                    dietaryTagsCsv = seed.dietaryTags.joinToString(","),
+                    allergensCsv = seed.allergens.joinToString(","),
+                    appliancesCsv = seed.appliances.joinToString(","),
+                    ingredientsJson = json.encodeToString(seed.ingredients),
+                    stepsJson = json.encodeToString(seed.steps),
+                    chefTip = seed.chefTip
+                )
+            }
+            // OnConflictStrategy.IGNORE preserves existing favorites, cooked counts & custom recipes
+            db.recipeDao().insertAllIgnore(entities)
         }
-        // OnConflictStrategy.IGNORE preserves existing favorites, cooked counts & custom recipes
-        db.recipeDao().insertAllIgnore(entities)
     }
 
     suspend fun lookupSavedBarcode(barcode: String): String? = withContext(Dispatchers.IO) {
@@ -234,7 +237,9 @@ class ChefRepository(
     }
 
     fun observeRecipeById(id: String): Flow<RecipeDetail?> =
-        db.recipeDao().observeById(id).map { it?.toDetail() }
+        db.recipeDao().observeById(id)
+            .map { it?.toDetail() }
+            .flowOn(Dispatchers.Default)
 
     suspend fun getRecipeById(id: String): RecipeDetail? = withContext(Dispatchers.IO) {
         db.recipeDao().getById(id)?.toDetail()

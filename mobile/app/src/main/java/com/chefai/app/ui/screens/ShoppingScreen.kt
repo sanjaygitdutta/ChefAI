@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,16 +67,12 @@ fun ShoppingScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ChefPalette.EspressoBg),
+            .background(ChefPalette.EspressoBg)
+            .imePadding(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(
-                "Shopping List",
-                style = MaterialTheme.typography.headlineSmall,
-                color = ChefPalette.GoldLight
-            )
             Text(
                 "Check off groceries at the store, then move them straight into your fridge",
                 style = MaterialTheme.typography.bodyMedium,
@@ -174,7 +171,7 @@ fun ShoppingScreen(
                 }
             }
         } else {
-            items(items, key = { it.id }) { entry ->
+            items(items, key = { it.id }, contentType = { "shopping_row" }) { entry ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),

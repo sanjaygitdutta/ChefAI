@@ -140,6 +140,20 @@ object OfflineRecipeGeneratorEngine : OnDeviceRecipeEngine {
             else -> "Chef Aika Kitchen"
         }
 
+        val inferredAllergens = buildSet {
+            for ((_, norm) in normalized) {
+                when (norm) {
+                    "egg" -> add("egg")
+                    "milk", "cheese", "butter", "yogurt", "paneer" -> add("dairy")
+                    "peanut", "peanut butter" -> add("peanut")
+                    "pasta", "noodle", "bread", "tortilla", "flour", "semolina" -> add("gluten")
+                    "soy sauce", "tofu" -> add("soy")
+                    "salmon", "tuna", "fish" -> add("fish")
+                    "shrimp" -> add("shellfish")
+                }
+            }
+        }.toList()
+
         return RecipeDetail(
             id = "custom_${UUID.randomUUID().toString().take(8)}",
             name = heroName,
@@ -154,7 +168,7 @@ object OfflineRecipeGeneratorEngine : OnDeviceRecipeEngine {
             carbsGrams = carbsG,
             fatGrams = fatG,
             dietaryTags = dietaryTags.toList(),
-            allergens = emptyList(),
+            allergens = inferredAllergens,
             appliances = listOf("stovetop"),
             ingredients = recipeIngredients,
             steps = steps,

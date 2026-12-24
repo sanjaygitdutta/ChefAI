@@ -146,6 +146,29 @@ fun ScannerScreen(
     }
     var torchEnabled by remember { mutableStateOf(false) }
     var hasFlashUnit by remember { mutableStateOf(false) }
+    var isCameraBound by remember { mutableStateOf(false) }
+    var activeImageCapture by remember {
+        mutableStateOf(
+            runCatching {
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(1280, 720),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+                ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setResolutionSelector(resolutionSelector)
+                    .build()
+            }.getOrElse {
+                ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
+            }
+        )
+    }
 
     var statusText by remember(scanMode) {
         mutableStateOf(
@@ -166,24 +189,13 @@ fun ScannerScreen(
     var pendingBarcodeToName by remember { mutableStateOf<String?>(null) }
     var barcodeLabelDraft by remember { mutableStateOf("") }
 
-    // Cap camera capture at ~1280x720 (10x less RAM than 12-50 MP frames while razor-sharp for OCR & AI)
-    val imageCapture = remember {
-        val resolutionSelector = ResolutionSelector.Builder()
-            .setResolutionStrategy(
-                ResolutionStrategy(
-                    Size(1280, 720),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                )
-            )
-            .build()
-        ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setResolutionSelector(resolutionSelector)
-            .build()
-    }
-
     // Lazy, mode-scoped, lifecycle-released ML Kit & TFLite engines to keep Anonymous RSS low
-    val foodLabelResolver = remember { FoodLabelResolver.fromAssets(context) }
+    var foodLabelResolver by remember { mutableStateOf(FoodLabelResolver(emptyList())) }
+    LaunchedEffect(Unit) {
+        foodLabelResolver = withContext(Dispatchers.IO) {
+            FoodLabelResolver.fromAssets(context)
+        }
+    }
     val visionPool = remember { LazyVisionPool() }
 
     // Immediately release inactive heavy TFLite models when user switches scan mode
@@ -240,125 +252,171 @@ fun ScannerScreen(
         statusText = "Added $formatted to your scan list."
     }
 
-    fun analyzeInputImage(image: InputImage, onFinally: () -> Unit = {}) {
+    fun analyzeDecodedBitmap(decoded: ImageMemoryHelper.DecodedScanBitmap) {
         visionPool.beginScan()
+        var finalized = false
         val finishScan: () -> Unit = {
-            onFinally()
-            visionPool.endScan()
+            if (!finalized) {
+                finalized = true
+                runCatching { decoded.recycle() }
+                visionPool.endScan()
+            }
         }
-        when (scanMode) {
-            ScanMode.BARCODE -> {
-                visionPool.barcodeScanner().process(image)
-                    .addOnSuccessListener { barcodes ->
-                        val rawCodes = barcodes.mapNotNull { it.rawValue?.trim() }.filter { it.isNotEmpty() }
-                        if (rawCodes.isEmpty()) {
-                            isScanning = false
-                            statusText = "No barcode spotted — hold barcode horizontally inside the box or turn on Flash."
-                            return@addOnSuccessListener
-                        }
-                        scope.launch {
-                            val remembered = mutableListOf<DetectedGrocery>()
-                            var firstUnknown: String? = null
-                            for (code in rawCodes) {
-                                val savedName = onLookupBarcode(code)
-                                if (savedName != null) {
-                                    remembered += DetectedGrocery(
-                                        name = savedName,
-                                        source = DetectionSource.BARCODE_MEMORY,
-                                        barcode = code
-                                    )
-                                } else if (firstUnknown == null) {
-                                    firstUnknown = code
+
+        runCatching {
+            when (scanMode) {
+                ScanMode.BARCODE -> {
+                    val barcodeImage = decoded.createInputImage()
+                    visionPool.barcodeScanner().process(barcodeImage)
+                        .addOnSuccessListener { barcodes ->
+                            val rawCodes = barcodes.mapNotNull { it.rawValue?.trim() }.filter { it.isNotEmpty() }
+                            if (rawCodes.isEmpty()) {
+                                isScanning = false
+                                statusText = "No barcode spotted — hold barcode horizontally inside the box or turn on Flash."
+                                return@addOnSuccessListener
+                            }
+                            scope.launch {
+                                val remembered = mutableListOf<DetectedGrocery>()
+                                var firstUnknown: String? = null
+                                for (code in rawCodes) {
+                                    val savedName = onLookupBarcode(code)
+                                    if (savedName != null) {
+                                        remembered += DetectedGrocery(
+                                            name = savedName,
+                                            source = DetectionSource.BARCODE_MEMORY,
+                                            barcode = code
+                                        )
+                                    } else if (firstUnknown == null) {
+                                        firstUnknown = code
+                                    }
+                                }
+                                if (remembered.isNotEmpty()) mergeNewDetections(remembered, "") else isScanning = false
+                                if (firstUnknown != null) {
+                                    pendingBarcodeToName = firstUnknown
+                                    barcodeLabelDraft = ""
+                                    statusText = "New barcode ($firstUnknown) — name it once to remember it offline forever!"
                                 }
                             }
-                            if (remembered.isNotEmpty()) mergeNewDetections(remembered, "") else isScanning = false
-                            if (firstUnknown != null) {
-                                pendingBarcodeToName = firstUnknown
-                                barcodeLabelDraft = ""
-                                statusText = "New barcode ($firstUnknown) — name it once to remember it offline forever!"
+                        }
+                        .addOnFailureListener { err ->
+                            isScanning = false
+                            statusText = "Barcode scan failed (${err.localizedMessage ?: "try again"}). Try better light."
+                        }
+                        .addOnCompleteListener { finishScan() }
+                }
+
+                ScanMode.IDENTIFY_DISH -> {
+                    // Separate InputImage wrappers per ML Kit engine prevent buffer/state conflicts
+                    val ocrTask = visionPool.textRecognizer().process(decoded.createInputImage())
+                    val dishTask = visionPool.foodDishLabeler().process(decoded.createInputImage())
+                    Tasks.whenAllComplete(ocrTask, dishTask)
+                        .addOnCompleteListener {
+                            val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
+                            val resolvedLabels = if (dishTask.isSuccessful) {
+                                dishTask.result.orEmpty().mapNotNull { label ->
+                                    val cleanName = foodLabelResolver.resolve(label.index, label.text)
+                                    if (cleanName != null) cleanName to label.confidence else null
+                                }
+                            } else emptyList()
+                            val bothFailed = !ocrTask.isSuccessful && !dishTask.isSuccessful
+                            val errReason = dishTask.exception?.localizedMessage ?: ocrTask.exception?.localizedMessage
+                            finishScan()
+
+                            if (bothFailed) {
+                                isScanning = false
+                                statusText = "Dish AI error: ${errReason ?: "could not analyze photo"} — try Gallery or tap a dish style below."
+                                return@addOnCompleteListener
+                            }
+
+                            scope.launch {
+                                val identified = withContext(Dispatchers.Default) {
+                                    OfflineDishRecognizer.identifyDish(
+                                        visualLabels = resolvedLabels,
+                                        ocrText = rawText,
+                                        catalog = recipeCatalog,
+                                        allergies = userAllergies
+                                    )
+                                }
+                                isScanning = false
+                                dishResult = identified
+                                statusText = when {
+                                    identified == null ->
+                                        "Couldn't identify this dish clearly — center 1 plated meal in good light, try Flash, or tap a dish style below."
+                                    identified.isHighConfidence ->
+                                        "Identified: ${identified.detectedLabel} (${identified.confidencePercent}% confidence)."
+                                    else ->
+                                        "Not 100% sure — top guess is ${identified.detectedLabel} (${identified.confidencePercent}%). Tap the right dish below!"
+                                }
                             }
                         }
-                    }
-                    .addOnFailureListener {
-                        isScanning = false
-                        statusText = "Barcode scan failed. Try better light or another angle."
-                    }
-                    .addOnCompleteListener { finishScan() }
-            }
+                }
 
-            ScanMode.IDENTIFY_DISH -> {
-                val ocrTask = visionPool.textRecognizer().process(image)
-                val dishTask = visionPool.foodDishLabeler().process(image)
-                Tasks.whenAllComplete(ocrTask, dishTask)
-                    .addOnCompleteListener {
-                        val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
-                        val resolvedLabels = if (dishTask.isSuccessful) {
-                            dishTask.result.orEmpty().mapNotNull { label ->
-                                val cleanName = foodLabelResolver.resolve(label.index, label.text)
-                                if (cleanName != null) cleanName to label.confidence else null
-                            }
-                        } else emptyList()
+                ScanMode.SMART_AUTO -> {
+                    val ocrTask = visionPool.textRecognizer().process(decoded.createInputImage())
+                    val produceTask = visionPool.produceLabeler().process(decoded.createInputImage())
+                    Tasks.whenAllComplete(ocrTask, produceTask)
+                        .addOnCompleteListener {
+                            val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
+                            val rawProduceLabels = if (produceTask.isSuccessful) {
+                                produceTask.result.orEmpty().map { it.text to it.confidence }
+                            } else emptyList()
+                            val bothFailed = !ocrTask.isSuccessful && !produceTask.isSuccessful
+                            val errReason = produceTask.exception?.localizedMessage ?: ocrTask.exception?.localizedMessage
+                            finishScan()
 
-                        val identified = OfflineDishRecognizer.identifyDish(
-                            visualLabels = resolvedLabels,
-                            ocrText = rawText,
-                            catalog = recipeCatalog,
-                            allergies = userAllergies
-                        )
-                        isScanning = false
-                        dishResult = identified
-                        statusText = when {
-                            identified == null ->
-                                "Couldn't identify this dish clearly — center 1 plated meal in good light, try Flash, or tap a dish style below."
-                            identified.isHighConfidence ->
-                                "Identified: ${identified.detectedLabel} (${identified.confidencePercent}% confidence)."
-                            else ->
-                                "Not 100% sure — top guess is ${identified.detectedLabel} (${identified.confidencePercent}%). Tap the right dish below!"
-                        }
-                        finishScan()
-                    }
-            }
-
-            ScanMode.SMART_AUTO -> {
-                val ocrTask = visionPool.textRecognizer().process(image)
-                val produceTask = visionPool.produceLabeler().process(image)
-                Tasks.whenAllComplete(ocrTask, produceTask)
-                    .addOnCompleteListener {
-                        val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
-                        val rawProduceLabels = if (produceTask.isSuccessful) {
-                            produceTask.result.orEmpty().map { it.text to it.confidence }
-                        } else emptyList()
-
-                        val outcome = OfflineVisionMapper.analyzeFridgeScan(
-                            rawOcrText = rawText,
-                            visualLabels = rawProduceLabels
-                        )
-                        possibleMatches = outcome.possibleMatches
-
-                        when {
-                            outcome.confidentItems.isNotEmpty() -> {
-                                mergeNewDetections(outcome.confidentItems, "")
-                            }
-                            outcome.possibleMatches.isNotEmpty() -> {
+                            if (bothFailed) {
                                 isScanning = false
-                                statusText = "Not 100% sure — tap a possible match below to confirm, or scan the printed label."
+                                statusText = "Scanner error: ${errReason ?: "could not read frame"} — try Gallery or type below."
+                                return@addOnCompleteListener
                             }
-                            outcome.sawUnreadablePackage -> {
-                                isScanning = false
-                                statusText = "Looks like a package — turn the printed front label toward the camera, try Flash, or use Barcode mode."
-                            }
-                            else -> {
-                                isScanning = false
-                                statusText = "Couldn't read a label or exact produce match — try turning on Flash, holding 1 item closer, or type it below."
+
+                            scope.launch {
+                                val outcome = withContext(Dispatchers.Default) {
+                                    OfflineVisionMapper.analyzeFridgeScan(
+                                        rawOcrText = rawText,
+                                        visualLabels = rawProduceLabels
+                                    )
+                                }
+                                possibleMatches = outcome.possibleMatches
+
+                                when {
+                                    outcome.confidentItems.isNotEmpty() -> {
+                                        mergeNewDetections(outcome.confidentItems, "")
+                                    }
+                                    outcome.possibleMatches.isNotEmpty() -> {
+                                        isScanning = false
+                                        statusText = "Not 100% sure — tap a possible match below to confirm, or scan the printed label."
+                                    }
+                                    outcome.sawUnreadablePackage -> {
+                                        isScanning = false
+                                        statusText = "Looks like a package — turn the printed front label toward the camera, try Flash, or use Barcode mode."
+                                    }
+                                    else -> {
+                                        isScanning = false
+                                        val snippet = rawText.lines().firstOrNull { it.trim().length >= 3 }?.trim()?.take(28)
+                                        statusText = if (snippet != null) {
+                                            "Read \"$snippet\" (no pantry match) — point at the food name or type it below."
+                                        } else {
+                                            "No label or exact produce spotted — try Flash, hold 1 item closer inside the box, or type it below."
+                                        }
+                                    }
+                                }
                             }
                         }
-                        finishScan()
-                    }
+                }
             }
+        }.onFailure { err ->
+            isScanning = false
+            statusText = "Scanner error (${err.localizedMessage ?: "unknown"}) — try Gallery or type the item below."
+            finishScan()
         }
     }
 
     fun captureFromCamera() {
+        if (!isCameraBound) {
+            statusText = "Camera is still starting — wait 1 second or tap Gallery / Receipt."
+            return
+        }
         isScanning = true
         statusText = when (scanMode) {
             ScanMode.BARCODE -> "Reading barcode offline..."
@@ -366,28 +424,36 @@ fun ScannerScreen(
             ScanMode.SMART_AUTO -> "Running offline Label OCR + Produce AI..."
         }
         val executor = ContextCompat.getMainExecutor(context)
-        imageCapture.takePicture(
-            executor,
-            object : ImageCapture.OnImageCapturedCallback() {
-                @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
-                override fun onCaptureSuccess(proxy: ImageProxy) {
-                    val mediaImage = proxy.image
-                    if (mediaImage == null) {
-                        proxy.close()
-                        isScanning = false
-                        statusText = "Frame empty — please try again."
-                        return
+        runCatching {
+            activeImageCapture.takePicture(
+                executor,
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(proxy: ImageProxy) {
+                        // Copy JPEG/YUV bytes and close ImageProxy immediately so camera never locks up
+                        val frame = ImageMemoryHelper.extractFrameFromProxy(proxy)
+                        scope.launch {
+                            val decoded = withContext(Dispatchers.IO) {
+                                ImageMemoryHelper.decodeCapturedFrame(frame, maxDimension = 1280)
+                            }
+                            if (decoded != null) {
+                                analyzeDecodedBitmap(decoded)
+                            } else {
+                                isScanning = false
+                                statusText = "Could not decode camera frame — please hold steady and try again."
+                            }
+                        }
                     }
-                    val input = InputImage.fromMediaImage(mediaImage, proxy.imageInfo.rotationDegrees)
-                    analyzeInputImage(input) { proxy.close() }
-                }
 
-                override fun onError(exception: ImageCaptureException) {
-                    isScanning = false
-                    statusText = "Camera capture failed: ${exception.message ?: "unknown"}"
+                    override fun onError(exception: ImageCaptureException) {
+                        isScanning = false
+                        statusText = "Camera capture failed: ${exception.message ?: "try again"}"
+                    }
                 }
-            }
-        )
+            )
+        }.onFailure { err ->
+            isScanning = false
+            statusText = "Camera unavailable (${err.localizedMessage ?: "error"}) — use Gallery / Meal Photo."
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -414,9 +480,7 @@ fun ScannerScreen(
                     ImageMemoryHelper.loadDownsampledForMlKit(context, uri, maxDimension = 1280)
                 }
                 if (decoded != null) {
-                    analyzeInputImage(decoded.inputImage) {
-                        decoded.recycle()
-                    }
+                    analyzeDecodedBitmap(decoded)
                 } else {
                     isScanning = false
                     statusText = "Could not load selected image."
@@ -503,9 +567,17 @@ fun ScannerScreen(
                 CameraPreviewBox(
                     context = context,
                     lifecycleOwner = lifecycleOwner,
-                    imageCapture = imageCapture,
+                    imageCapture = activeImageCapture,
                     torchEnabled = torchEnabled,
                     onFlashAvailabilityChanged = { hasFlashUnit = it },
+                    onCameraBound = { boundCapture ->
+                        activeImageCapture = boundCapture
+                        isCameraBound = true
+                    },
+                    onCameraError = { errMsg ->
+                        isCameraBound = false
+                        statusText = "Camera preview issue ($errMsg) — you can still use Gallery / Meal Photo."
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -1054,10 +1126,19 @@ private fun CameraPreviewBox(
     imageCapture: ImageCapture,
     torchEnabled: Boolean,
     onFlashAvailabilityChanged: (Boolean) -> Unit,
+    onCameraBound: (ImageCapture) -> Unit,
+    onCameraError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val previewView = remember { PreviewView(context) }
+    // TextureView (COMPATIBLE) renders reliably inside scrollable Compose screens across all OEMs
+    val previewView = remember {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     LaunchedEffect(boundCamera, torchEnabled) {
         boundCamera?.let { cam ->
@@ -1067,30 +1148,48 @@ private fun CameraPreviewBox(
         }
     }
 
-    DisposableEffect(lifecycleOwner, imageCapture) {
+    DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
         val listener = Runnable {
             runCatching {
                 val provider = future.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
+                cameraProvider = provider
+                val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
                 }
-                provider.unbindAll()
-                val camera = provider.bindToLifecycle(
-                    lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    imageCapture
-                )
+
+                fun bindWithCapture(captureUseCase: ImageCapture): Camera {
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    provider.unbindAll()
+                    return provider.bindToLifecycle(lifecycleOwner, selector, preview, captureUseCase)
+                }
+
+                // Try capped 1280x720 capture first; fallback to plain ImageCapture if OEM HAL rejects selector
+                val (camera, finalCapture) = runCatching {
+                    bindWithCapture(imageCapture) to imageCapture
+                }.getOrElse {
+                    val plainCapture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .build()
+                    bindWithCapture(plainCapture) to plainCapture
+                }
+
                 boundCamera = camera
                 onFlashAvailabilityChanged(camera.cameraInfo.hasFlashUnit())
+                onCameraBound(finalCapture)
+            }.onFailure { err ->
+                onCameraError(err.localizedMessage ?: "camera bind failed")
             }
         }
         future.addListener(listener, ContextCompat.getMainExecutor(context))
         onDispose {
             runCatching {
                 boundCamera?.cameraControl?.enableTorch(false)
-                future.get().unbindAll()
+                cameraProvider?.unbindAll()
             }
         }
     }

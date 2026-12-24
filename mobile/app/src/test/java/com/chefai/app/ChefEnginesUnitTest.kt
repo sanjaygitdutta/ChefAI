@@ -7,7 +7,10 @@ import com.chefai.app.data.model.DailyNutritionSummary
 import com.chefai.app.data.model.RecipeDetail
 import com.chefai.app.data.model.RecipeIngredient
 import com.chefai.app.data.model.RecipeStep
+import com.chefai.app.data.model.SeedRecipe
 import com.chefai.app.data.model.UserPreferences
+import kotlinx.serialization.json.Json
+import java.io.File
 import com.chefai.app.domain.engine.DailyKitchenPlanner
 import com.chefai.app.domain.engine.IngredientNormalizer
 import com.chefai.app.domain.engine.IngredientSubstitutionEngine
@@ -102,6 +105,19 @@ class ChefEnginesUnitTest {
         assertTrue(recipe.steps.size >= 4)
         assertTrue(recipe.caloriesPerServing > 100)
         assertTrue(recipe.chefTip.contains("SEASON", ignoreCase = true))
+        assertTrue(recipe.allergens.contains("soy"))
+    }
+
+    @Test
+    fun offlineGenerator_infersAllergensFromSelectedIngredients() {
+        val recipe = OfflineRecipeGeneratorEngine.generateFromIngredients(
+            ingredients = listOf("Eggs", "Paneer", "Pasta", "Peanuts", "Shrimp"),
+            servings = 2,
+            dietaryTags = emptySet(),
+            persona = ChefPersona.WARM
+        )
+
+        assertTrue(recipe.allergens.containsAll(listOf("egg", "dairy", "gluten", "peanut", "shellfish")))
     }
 
     @Test
@@ -413,6 +429,50 @@ class ChefEnginesUnitTest {
         assertEquals(2, ImageSamplingMath.computeInSampleSize(800, 450, 640))
         // Defensive bounds
         assertEquals(1, ImageSamplingMath.computeInSampleSize(0, 0, 1280))
+        // ML Kit strictly requires {0, 90, 180, 270}
+        assertEquals(0, ImageSamplingMath.normalizeMlKitRotation(0))
+        assertEquals(90, ImageSamplingMath.normalizeMlKitRotation(90))
+        assertEquals(180, ImageSamplingMath.normalizeMlKitRotation(180))
+        assertEquals(270, ImageSamplingMath.normalizeMlKitRotation(-90))
+        assertEquals(0, ImageSamplingMath.normalizeMlKitRotation(360))
+    }
+
+    @Test
+    fun fullCatalog412Recipes_ranksAndPlansWellUnderAnrBudget() {
+        val seedFile = File("src/main/assets/recipes_seed.json")
+        assertTrue("recipes_seed.json must exist", seedFile.exists())
+        val json = Json { ignoreUnknownKeys = true; isLenient = true }
+        val seeds = json.decodeFromString<List<SeedRecipe>>(seedFile.readText())
+        assertTrue("Expected 400+ recipes, got ${seeds.size}", seeds.size >= 400)
+
+        val catalog = seeds.map { s ->
+            RecipeDetail(
+                id = s.id, name = s.name, description = s.description, cuisine = s.cuisine,
+                difficulty = s.difficulty, prepMinutes = s.prepMinutes, cookMinutes = s.cookMinutes,
+                servings = s.servings, caloriesPerServing = s.caloriesPerServing,
+                proteinGrams = s.proteinGrams, carbsGrams = s.carbsGrams, fatGrams = s.fatGrams,
+                dietaryTags = s.dietaryTags, allergens = s.allergens, appliances = s.appliances,
+                ingredients = s.ingredients, steps = s.steps, chefTip = s.chefTip
+            )
+        }
+        val pantry = listOf("Eggs", "Onion", "Tomato", "Garlic", "Cheese", "Spinach", "Paneer", "Rice")
+            .mapIndexed { i, n ->
+                PantryItemEntity(id = i.toLong() + 1, name = n, normalizedName = IngredientNormalizer.normalize(n))
+            }
+        val prefs = UserPreferences(dietaryTags = setOf("high-protein"), allergies = setOf("peanut"))
+
+        // Warm-up once then measure steady-state ranking + grocery pulse + daily plan across all 412 recipes
+        RecipeMatcherEngine.rankRecipes(catalog, pantry, prefs)
+        val startNs = System.nanoTime()
+        val ranked = RecipeMatcherEngine.rankRecipes(catalog, pantry, prefs)
+        val pulse = DailyKitchenPlanner.buildGroceryPulse(pantry, emptyList(), ranked)
+        val plan = DailyKitchenPlanner.buildDailyDietaryPlan(catalog, pantry, prefs, DailyNutritionSummary(), pulse)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertTrue(ranked.isNotEmpty())
+        assertTrue(plan.morningOrLightPick != null)
+        // Must execute in well under 250ms (previously took 6,000-15,000ms on phones!)
+        assertTrue("Full 412-recipe pipeline too slow: ${elapsedMs}ms", elapsedMs < 250L)
     }
 
     private fun sampleRecipe(

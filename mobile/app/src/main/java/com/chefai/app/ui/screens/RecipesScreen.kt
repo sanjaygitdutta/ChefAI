@@ -58,6 +58,7 @@ import com.chefai.app.ui.theme.ChefPalette
 @Composable
 fun RecipesScreen(
     matchedRecipes: List<MatchedRecipe>,
+    isCatalogLoading: Boolean = false,
     pantryCount: Int,
     searchQuery: String,
     maxMinutesFilter: Int?,
@@ -186,14 +187,21 @@ fun RecipesScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "No recipes match your current filters. Try clearing a filter or crafting a custom dish!",
+                        if (isCatalogLoading)
+                            "Loading 412 offline recipes..."
+                        else
+                            "No recipes match your current filters. Try clearing a filter or crafting a custom dish!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = ChefPalette.MutedSand
                     )
                 }
             }
         } else {
-            items(matchedRecipes, key = { it.recipe.id }) { match ->
+            items(
+                items = matchedRecipes,
+                key = { it.recipe.id },
+                contentType = { "recipe_card" }
+            ) { match ->
                 MatchedRecipeCard(
                     match = match,
                     onClick = { onRecipeClick(match.recipe.id) },
