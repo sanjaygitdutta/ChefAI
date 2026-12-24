@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Chef Frigo Hors-Ligne &amp; Suivi Repas</string>
+    <string name="timer_channel_name">Minuteurs de Cuisine</string>
+    <string name="timer_channel_desc">Notifications en direct pour vos minuteurs de cuisson actifs</string>
+    <string name="timer_alert_channel_name">Alertes de Minuteur</string>
+    <string name="timer_alert_channel_desc">Alertes lorsqu\'un minuteur de cuisine se termine</string>
+    <string name="food_safety_disclaimer">Toutes les recettes et détections d\'ingrédients sont traitées hors-ligne sur votre appareil à titre indicatif. Vérifiez toujours les allergènes, la fraîcheur et les températures de cuisson.</string>
+</resources>

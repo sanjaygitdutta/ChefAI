@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">شيف الثلاجة بدون إنترنت ومتتبع الوجبات</string>
+    <string name="timer_channel_name">مؤقتات المطبخ</string>
+    <string name="timer_channel_desc">إشعارات العد التنازلي المباشر لمؤقتات الطهي النشطة</string>
+    <string name="timer_alert_channel_name">تنبيهات المؤقت</string>
+    <string name="timer_alert_channel_desc">تنبيهات عند انتهاء مؤقت المطبخ</string>
+    <string name="food_safety_disclaimer">تعمل جميع الوصفات والتعرف على المكونات محلياً بدون إنترنت للإرشاد فقط. يرجى التحقق دائماً من مسببات الحساسية ودرجات الطهي الآمنة.</string>
+</resources>

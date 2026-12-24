@@ -63,6 +63,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.chefai.app.service.ActiveKitchenTimer
+import com.chefai.app.service.DailyReminderScheduler
 import com.chefai.app.service.TimerHub
 import com.chefai.app.ui.MainViewModel
 import com.chefai.app.ui.screens.CookAlongScreen
@@ -139,6 +140,8 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
     val shoppingItems by viewModel.shoppingItems.collectAsState()
     val todayMealLogs by viewModel.todayMealLogs.collectAsState()
     val todayNutrition by viewModel.todayNutrition.collectAsState()
+    val groceryPulse by viewModel.groceryPulse.collectAsState()
+    val dailyDietaryPlan by viewModel.dailyDietaryPlan.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val maxMinutes by viewModel.maxMinutesFilter.collectAsState()
     val extraDietary by viewModel.extraDietaryFilters.collectAsState()
@@ -157,7 +160,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    fun launchKitchenTimer(seconds: Int, label: String) {
+    fun requestNotificationsIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -167,6 +170,10 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    fun launchKitchenTimer(seconds: Int, label: String) {
+        requestNotificationsIfNeeded()
         TimerHub.startTimer(context, seconds, label)
     }
 
@@ -183,8 +190,9 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
 
     if (!preferences.onboardingCompleted) {
         OnboardingScreen(
-            onComplete = { dietary, allergies, skill, servings, appliances, persona ->
-                viewModel.completeOnboarding(dietary, allergies, skill, servings, appliances, persona)
+            defaultPreloadStaples = true,
+            onComplete = { dietary, allergies, skill, servings, appliances, persona, starters ->
+                viewModel.completeOnboarding(dietary, allergies, skill, servings, appliances, persona, starters)
             }
         )
         return
@@ -311,9 +319,12 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         cookbookRecipes = cookbookRecipes,
                         todayNutrition = todayNutrition,
                         todayMealLogs = todayMealLogs,
+                        groceryPulse = groceryPulse,
+                        dailyDietaryPlan = dailyDietaryPlan,
                         onOpenScanner = { navController.navigate(Routes.SCANNER) },
                         onOpenDishScanner = { navController.navigate(Routes.DISH_SCANNER) },
                         onOpenFridge = { switchToTab(Routes.FRIDGE) },
+                        onOpenShopping = { switchToTab(Routes.SHOPPING) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onOpenCookbook = { navController.navigate(Routes.COOKBOOK) },
                         onOpenAllRecipes = {
@@ -336,7 +347,17 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         },
                         onRecipeClick = { id -> navController.navigate(Routes.recipeDetail(id)) },
                         onToggleFavorite = viewModel::toggleFavorite,
-                        onDeleteMealLog = viewModel::deleteMealLog
+                        onDeleteMealLog = viewModel::deleteMealLog,
+                        onAddBuyNextToShopping = { itemName -> viewModel.addShoppingItem(itemName) },
+                        onAddAllLowToShopping = viewModel::addAllLowStockToShopping,
+                        onSubmitDailyCheckIn = { updates, addLow ->
+                            viewModel.applyGroceryCheckIn(
+                                updates = updates,
+                                addLowToShopping = addLow,
+                                sourceLabel = "Daily Check-In"
+                            )
+                        },
+                        onDismissDailyCheckIn = viewModel::dismissDailyCheckInToday
                     )
                 }
 
@@ -345,6 +366,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         pantryItems = pantryItems,
                         onAddItem = { name, expiry -> viewModel.addPantryItem(name = name, expiryEpochDay = expiry) },
                         onRemoveItem = viewModel::removePantryItem,
+                        onToggleStockLevel = viewModel::togglePantryStockLevel,
                         onClearAll = viewModel::clearPantry,
                         onOpenScanner = { navController.navigate(Routes.SCANNER) },
                         onGenerateCustomRecipe = {
@@ -439,6 +461,11 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         onAutoReadChange = viewModel::updateAutoRead,
                         onSpeechRateChange = viewModel::updateSpeechRate,
                         onNutritionGoalsChange = viewModel::updateNutritionGoals,
+                        onDailyReminderChange = { enabled, hour ->
+                            if (enabled) requestNotificationsIfNeeded()
+                            viewModel.updateDailyReminder(enabled, hour)
+                            DailyReminderScheduler.sync(context, enabled, hour)
+                        },
                         onReplayWelcome = { navController.navigate(Routes.WELCOME_PREVIEW) }
                     )
                 }
@@ -451,8 +478,9 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         initialServings = preferences.defaultServings,
                         initialAppliances = preferences.appliances,
                         initialPersona = preferences.persona,
-                        onComplete = { dietary, allergies, skill, servings, appliances, persona ->
-                            viewModel.completeOnboarding(dietary, allergies, skill, servings, appliances, persona)
+                        defaultPreloadStaples = pantryItems.isEmpty(),
+                        onComplete = { dietary, allergies, skill, servings, appliances, persona, starters ->
+                            viewModel.completeOnboarding(dietary, allergies, skill, servings, appliances, persona, starters)
                             navController.popBackStack()
                         }
                     )
@@ -475,6 +503,17 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         },
                         onLogMeal = {
                             recipe?.let { viewModel.logMeal(it, servings = 1) }
+                        },
+                        onSubmitPostCookCheckIn = { updates, addLow ->
+                            recipe?.let { cooked ->
+                                viewModel.applyGroceryCheckIn(
+                                    updates = updates,
+                                    addLowToShopping = addLow,
+                                    sourceLabel = cooked.name,
+                                    cookedRecipe = cooked,
+                                    servingsLogged = 1
+                                )
+                            }
                         },
                         onStartCookAlong = { servings ->
                             navController.navigate(Routes.cookAlong(id, servings))
@@ -501,8 +540,20 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         servings = servings,
                         preferences = preferences,
                         activeTimers = activeTimers,
+                        pantryItems = pantryItems,
                         onBack = { navController.popBackStack() },
                         onFinishedRecipe = { viewModel.markCooked(id) },
+                        onSubmitPostCookCheckIn = { updates, addLow ->
+                            recipe?.let { cooked ->
+                                viewModel.applyGroceryCheckIn(
+                                    updates = updates,
+                                    addLowToShopping = addLow,
+                                    sourceLabel = cooked.name,
+                                    cookedRecipe = cooked,
+                                    servingsLogged = 1
+                                )
+                            }
+                        },
                         onSwitchPersona = viewModel::updatePersona,
                         onStartTimer = { secs, label -> launchKitchenTimer(secs, label) },
                         onDismissTimer = { timerId -> TimerHub.dismissTimer(context, timerId) }

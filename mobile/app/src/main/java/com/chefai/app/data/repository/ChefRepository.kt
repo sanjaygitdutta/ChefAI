@@ -12,6 +12,7 @@ import com.chefai.app.data.model.RecipeDetail
 import com.chefai.app.data.model.RecipeIngredient
 import com.chefai.app.data.model.RecipeStep
 import com.chefai.app.data.model.SeedRecipe
+import com.chefai.app.data.model.StockStatus
 import com.chefai.app.domain.engine.IngredientNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -154,6 +155,78 @@ class ChefRepository(
 
     suspend fun removePantryItem(id: Long) = withContext(Dispatchers.IO) {
         db.pantryDao().deleteById(id)
+    }
+
+    suspend fun updatePantryStockLevel(id: Long, status: StockStatus) = withContext(Dispatchers.IO) {
+        if (status == StockStatus.OUT) {
+            db.pantryDao().deleteById(id)
+        } else {
+            db.pantryDao().updateStockLevel(id, status.dbValue)
+        }
+    }
+
+    /**
+     * Applies a 1-click post-cook or daily grocery check-in atomically:
+     * - PLENTY -> marks FULL in pantry
+     * - LOW -> marks LOW in pantry (and adds to Shopping List if requested)
+     * - OUT -> removes from pantry and adds to Shopping List ("Need to Buy")
+     * Returns (lowCount, addedToShoppingCount).
+     */
+    suspend fun applyGroceryCheckIn(
+        updates: Map<PantryItemEntity, StockStatus>,
+        addLowToShopping: Boolean = true,
+        sourceLabel: String = "Kitchen Check-In"
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        var lowCount = 0
+        var addedToBuy = 0
+        for ((item, status) in updates) {
+            when (status) {
+                StockStatus.PLENTY -> {
+                    if (!item.stockLevel.equals("FULL", ignoreCase = true)) {
+                        db.pantryDao().updateStockLevel(item.id, StockStatus.PLENTY.dbValue)
+                    }
+                }
+                StockStatus.LOW -> {
+                    lowCount += 1
+                    db.pantryDao().updateStockLevel(item.id, StockStatus.LOW.dbValue)
+                    if (addLowToShopping && db.shoppingDao().findActiveByName(item.normalizedName) == null) {
+                        addShoppingItem(name = item.name, recipeSource = "$sourceLabel (Low)")
+                        addedToBuy += 1
+                    }
+                }
+                StockStatus.OUT -> {
+                    db.pantryDao().deleteById(item.id)
+                    if (db.shoppingDao().findActiveByName(item.normalizedName) == null) {
+                        addShoppingItem(name = item.name, recipeSource = "$sourceLabel (Out)")
+                        addedToBuy += 1
+                    }
+                }
+            }
+        }
+        lowCount to addedToBuy
+    }
+
+    suspend fun addLowStockToShoppingList(lowItems: List<PantryItemEntity>): Int = withContext(Dispatchers.IO) {
+        var added = 0
+        lowItems.forEach { item ->
+            if (db.shoppingDao().findActiveByName(item.normalizedName) == null) {
+                addShoppingItem(name = item.name, recipeSource = "Running Low")
+                added += 1
+            }
+        }
+        added
+    }
+
+    suspend fun getPantrySnapshotOnce(): List<PantryItemEntity> = withContext(Dispatchers.IO) {
+        db.pantryDao().getAllOnce()
+    }
+
+    suspend fun getActiveShoppingSnapshotOnce(): List<ShoppingItemEntity> = withContext(Dispatchers.IO) {
+        db.shoppingDao().getActiveOnce()
+    }
+
+    suspend fun getAllRecipesOnce(): List<RecipeDetail> = withContext(Dispatchers.IO) {
+        db.recipeDao().getAllOnce().map { it.toDetail() }
     }
 
     suspend fun clearPantry() = withContext(Dispatchers.IO) {

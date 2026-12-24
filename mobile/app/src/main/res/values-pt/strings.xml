@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Chef Offline de Geladeira e Dieta</string>
+    <string name="timer_channel_name">Timers de Cozinha</string>
+    <string name="timer_channel_desc">Notificações ao vivo para timers de cozinha ativos</string>
+    <string name="timer_alert_channel_name">Alertas de Timer</string>
+    <string name="timer_alert_channel_desc">Alertas quando um timer de cozinha termina</string>
+    <string name="food_safety_disclaimer">Todas as receitas e detecções de ingredientes são processadas no dispositivo apenas como guia. Sempre verifique alérgenos, frescor e temperaturas seguras de preparo.</string>
+</resources>

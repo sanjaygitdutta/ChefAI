@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -61,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chefai.app.data.local.PantryItemEntity
 import com.chefai.app.data.model.IngredientCategory
+import com.chefai.app.data.model.StockStatus
 import com.chefai.app.domain.engine.IngredientNormalizer
 import com.chefai.app.ui.theme.ChefPalette
 import java.time.LocalDate
@@ -71,6 +71,7 @@ fun FridgeScreen(
     pantryItems: List<PantryItemEntity>,
     onAddItem: (name: String, expiryEpochDay: Long?) -> Unit,
     onRemoveItem: (Long) -> Unit,
+    onToggleStockLevel: (PantryItemEntity) -> Unit = {},
     onClearAll: () -> Unit,
     onOpenScanner: () -> Unit,
     onGenerateCustomRecipe: () -> Unit,
@@ -365,6 +366,7 @@ fun FridgeScreen(
                 val cat = IngredientCategory.fromString(item.category)
                 val daysLeft = item.expiryEpochDay?.let { (it - todayEpoch).toInt() }
                 val expiringSoon = daysLeft != null && daysLeft <= 3
+                val isLow = StockStatus.fromDb(item.stockLevel) == StockStatus.LOW
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -372,7 +374,11 @@ fun FridgeScreen(
                     colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCard),
                     border = BorderStroke(
                         1.dp,
-                        if (expiringSoon) ChefPalette.FieryRed else ChefPalette.WarmBorder
+                        when {
+                            expiringSoon -> ChefPalette.FieryRed
+                            isLow -> ChefPalette.Amber
+                            else -> ChefPalette.WarmBorder
+                        }
                     )
                 ) {
                     Row(
@@ -416,6 +422,25 @@ fun FridgeScreen(
                                     }
                                 }
                             }
+                        }
+
+                        // 1-tap stock status toggle pill (In Stock <-> Low)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isLow) ChefPalette.Amber.copy(alpha = 0.22f)
+                                    else ChefPalette.SageGreen.copy(alpha = 0.16f)
+                                )
+                                .clickable { onToggleStockLevel(item) }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (isLow) "Low" else "In Stock",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isLow) ChefPalette.Amber else ChefPalette.SageGreen
+                            )
                         }
 
                         IconButton(onClick = { onRemoveItem(item.id) }) {

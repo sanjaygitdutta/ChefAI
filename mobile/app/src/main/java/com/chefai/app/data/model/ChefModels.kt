@@ -2,6 +2,17 @@ package com.chefai.app.data.model
 
 import kotlinx.serialization.Serializable
 
+enum class StockStatus(val dbValue: String, val label: String) {
+    PLENTY("FULL", "In Stock"),
+    LOW("LOW", "Running Low"),
+    OUT("OUT", "Used Up");
+
+    companion object {
+        fun fromDb(raw: String?): StockStatus =
+            if (raw.equals("LOW", ignoreCase = true)) LOW else PLENTY
+    }
+}
+
 enum class IngredientCategory(val label: String, val emoji: String) {
     PROTEIN("Protein", "🥩"),
     DAIRY("Dairy", "🧀"),
@@ -181,7 +192,10 @@ data class UserPreferences(
     val autoReadSteps: Boolean = true,
     val ttsSpeechRate: Float = 1.0f,
     val dailyCalorieGoal: Int = 2000,
-    val dailyProteinGoal: Int = 90
+    val dailyProteinGoal: Int = 90,
+    val lastGroceryCheckEpochDay: Long = 0L,
+    val dailyReminderEnabled: Boolean = false,
+    val dailyReminderHour: Int = 19
 )
 
 data class DailyNutritionSummary(

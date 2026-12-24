@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Chef Frigo Offline &amp; Piano Pasti</string>
+    <string name="timer_channel_name">Timer da Cucina</string>
+    <string name="timer_channel_desc">Notifiche live per i timer di cottura attivi</string>
+    <string name="timer_alert_channel_name">Avvisi Timer</string>
+    <string name="timer_alert_channel_desc">Avvisi quando un timer da cucina termina</string>
+    <string name="food_safety_disclaimer">Tutte le ricette e il riconoscimento degli ingredienti funzionano offline sul dispositivo solo come guida. Verifica sempre allergeni, freschezza e temperature di cottura sicure.</string>
+</resources>

@@ -16,6 +16,7 @@ data class PantryItemEntity(
     val unit: String? = null,
     val category: String = "OTHER",
     val expiryEpochDay: Long? = null,
+    val stockLevel: String = "FULL",
     val addedAtMillis: Long = System.currentTimeMillis()
 )
 

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -32,6 +33,9 @@ class UserPreferencesRepository(private val context: Context) {
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val DAILY_CALORIE_GOAL = intPreferencesKey("daily_calorie_goal")
         val DAILY_PROTEIN_GOAL = intPreferencesKey("daily_protein_goal")
+        val LAST_GROCERY_CHECK_DAY = longPreferencesKey("last_grocery_check_day")
+        val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
+        val DAILY_REMINDER_HOUR = intPreferencesKey("daily_reminder_hour")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.chefDataStore.data.map { prefs ->
@@ -51,7 +55,10 @@ class UserPreferencesRepository(private val context: Context) {
             autoReadSteps = prefs[Keys.AUTO_READ_STEPS] ?: true,
             ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: 1.0f,
             dailyCalorieGoal = prefs[Keys.DAILY_CALORIE_GOAL] ?: 2000,
-            dailyProteinGoal = prefs[Keys.DAILY_PROTEIN_GOAL] ?: 90
+            dailyProteinGoal = prefs[Keys.DAILY_PROTEIN_GOAL] ?: 90,
+            lastGroceryCheckEpochDay = prefs[Keys.LAST_GROCERY_CHECK_DAY] ?: 0L,
+            dailyReminderEnabled = prefs[Keys.DAILY_REMINDER_ENABLED] ?: false,
+            dailyReminderHour = prefs[Keys.DAILY_REMINDER_HOUR] ?: 19
         )
     }
 
@@ -112,6 +119,19 @@ class UserPreferencesRepository(private val context: Context) {
         context.chefDataStore.edit {
             it[Keys.DAILY_CALORIE_GOAL] = calorieGoal.coerceIn(1000, 5000)
             it[Keys.DAILY_PROTEIN_GOAL] = proteinGoal.coerceIn(30, 300)
+        }
+    }
+
+    suspend fun markGroceryCheckInDone(epochDay: Long) {
+        context.chefDataStore.edit {
+            it[Keys.LAST_GROCERY_CHECK_DAY] = epochDay
+        }
+    }
+
+    suspend fun updateDailyReminder(enabled: Boolean, hour: Int) {
+        context.chefDataStore.edit {
+            it[Keys.DAILY_REMINDER_ENABLED] = enabled
+            it[Keys.DAILY_REMINDER_HOUR] = hour.coerceIn(6, 22)
         }
     }
 

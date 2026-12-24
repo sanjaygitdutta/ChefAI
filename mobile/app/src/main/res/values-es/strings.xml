@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Chef de Nevera Offline y Planificador</string>
+    <string name="timer_channel_name">Temporizadores de Cocina</string>
+    <string name="timer_channel_desc">Notificaciones en vivo para temporizadores de cocina activos</string>
+    <string name="timer_alert_channel_name">Alertas de Temporizador</string>
+    <string name="timer_alert_channel_desc">Avisos cuando termina un temporizador de cocina</string>
+    <string name="food_safety_disclaimer">Todas las recetas y detecciones de ingredientes se procesan en el dispositivo solo como guía. Verifique siempre alérgenos, frescura y temperaturas seguras de cocción.</string>
+</resources>

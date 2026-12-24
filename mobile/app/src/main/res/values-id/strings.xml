@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Chef Kulkas Offline &amp; Pelacak Diet</string>
+    <string name="timer_channel_name">Timer Dapur</string>
+    <string name="timer_channel_desc">Notifikasi hitung mundur langsung untuk timer memasak aktif</string>
+    <string name="timer_alert_channel_name">Peringatan Timer</string>
+    <string name="timer_alert_channel_desc">Peringatan saat timer dapur selesai</string>
+    <string name="food_safety_disclaimer">Semua resep dan deteksi bahan diproses offline di perangkat sebagai panduan. Selalu periksa alergen, kesegaran bahan, dan suhu memasak yang aman.</string>
+</resources>

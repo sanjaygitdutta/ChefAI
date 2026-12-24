@@ -75,15 +75,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chefai.app.data.local.PantryItemEntity
 import com.chefai.app.data.model.ChefPersona
 import com.chefai.app.data.model.RecipeDetail
+import com.chefai.app.data.model.StockStatus
 import com.chefai.app.data.model.UserPreferences
+import com.chefai.app.domain.engine.DailyKitchenPlanner
 import com.chefai.app.domain.engine.IngredientNormalizer
 import com.chefai.app.domain.engine.IngredientSubstitutionEngine
 import com.chefai.app.domain.engine.VoiceCommandRouter
 import com.chefai.app.domain.engine.VoiceIntent
 import com.chefai.app.service.ActiveKitchenTimer
 import com.chefai.app.service.ChefSpeaker
+import com.chefai.app.ui.components.GroceryCheckInDialog
 import com.chefai.app.ui.theme.ChefPalette
 import java.util.Locale
 
@@ -93,8 +97,10 @@ fun CookAlongScreen(
     servings: Int,
     preferences: UserPreferences,
     activeTimers: List<ActiveKitchenTimer>,
+    pantryItems: List<PantryItemEntity> = emptyList(),
     onBack: () -> Unit,
     onFinishedRecipe: () -> Unit,
+    onSubmitPostCookCheckIn: (Map<PantryItemEntity, StockStatus>, Boolean) -> Unit = { _, _ -> },
     onSwitchPersona: (ChefPersona) -> Unit,
     onStartTimer: (seconds: Int, label: String) -> Unit,
     onDismissTimer: (String) -> Unit
@@ -138,6 +144,11 @@ fun CookAlongScreen(
         mutableStateOf("Ready to cook ${recipe.name}! Tap the mic or say 'Next', 'Repeat', or 'Set 5 minute timer'.")
     }
     var typedCommand by remember { mutableStateOf("") }
+    var showPostCookCheckIn by remember { mutableStateOf(false) }
+
+    val usedPantryItems = remember(recipe.id, pantryItems) {
+        DailyKitchenPlanner.findPantryItemsUsedInRecipe(recipe, pantryItems)
+    }
 
     val scale = servings.toDouble() / recipe.servings.coerceAtLeast(1).toDouble()
     val currentStep = recipe.steps[stepIndex.coerceIn(recipe.steps.indices)]
@@ -164,7 +175,11 @@ fun CookAlongScreen(
                         speakStyled("Step ${stepIndex + 1}. ${next.text}")
                     }
                 } else {
-                    onFinishedRecipe()
+                    if (usedPantryItems.isNotEmpty()) {
+                        showPostCookCheckIn = true
+                    } else {
+                        onFinishedRecipe()
+                    }
                     speakStyled("You finished ${recipe.name}! Plate it up and enjoy!", celebration = true)
                 }
             }
@@ -596,5 +611,23 @@ fun CookAlongScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (showPostCookCheckIn && usedPantryItems.isNotEmpty()) {
+        GroceryCheckInDialog(
+            title = "You Cooked ${recipe.name}!",
+            subtitle = "Quick 1-click check on the ingredients you just used so your fridge & shopping list stay live:",
+            items = usedPantryItems,
+            confirmLabel = "Save Stock & Log Meal",
+            dismissLabel = "Just Log Meal",
+            onDismiss = {
+                showPostCookCheckIn = false
+                onFinishedRecipe()
+            },
+            onConfirm = { updates, addLow ->
+                showPostCookCheckIn = false
+                onSubmitPostCookCheckIn(updates, addLow)
+            }
+        )
     }
 }

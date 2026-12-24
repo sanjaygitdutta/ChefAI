@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">ऑफलाइन फ्रिज शेफ और मील ट्रैकर</string>
+    <string name="timer_channel_name">किचन टाइमर</string>
+    <string name="timer_channel_desc">सक्रिय कुकिंग टाइमर के लिए लाइव काउंटडाउन नोटिफिकेशन</string>
+    <string name="timer_alert_channel_name">टाइमर अलर्ट</string>
+    <string name="timer_alert_channel_desc">किचन टाइमर पूरा होने पर अलर्ट</string>
+    <string name="food_safety_disclaimer">सभी रेसिपी और सामग्री पहचान केवल मार्गदर्शन के लिए डिवाइस पर चलती है। कृपया गंभीर एलर्जी, ताज़गी और सुरक्षित खाना पकाने के तापमान की जांच हमेशा करें।</string>
+</resources>

@@ -1,5 +1,7 @@
 package com.chefai.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,7 +29,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -62,6 +63,7 @@ fun SettingsScreen(
     onAutoReadChange: (Boolean) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
     onNutritionGoalsChange: (calorieGoal: Int, proteinGoal: Int) -> Unit = { _, _ -> },
+    onDailyReminderChange: (enabled: Boolean, hour: Int) -> Unit = { _, _ -> },
     onReplayWelcome: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -186,6 +188,56 @@ fun SettingsScreen(
                         activeTrackColor = ChefPalette.SageGreen
                     )
                 )
+            }
+        }
+
+        // Optional Offline Daily Kitchen Reminder
+        item {
+            SettingsCard("Daily Kitchen Reminder (Offline)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Daily stock check & diet pick",
+                            color = ChefPalette.Cream,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            "100% local Android reminder — zero servers or spam",
+                            color = ChefPalette.MutedSand,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = preferences.dailyReminderEnabled,
+                        onCheckedChange = { enabled ->
+                            onDailyReminderChange(enabled, preferences.dailyReminderHour)
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = ChefPalette.Gold)
+                    )
+                }
+
+                if (preferences.dailyReminderEnabled) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Preferred reminder time:", fontSize = 12.sp, color = ChefPalette.MutedSand)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(8 to "8:00 AM", 13 to "1:00 PM", 19 to "7:00 PM").forEach { (hour, label) ->
+                            FilterChip(
+                                selected = preferences.dailyReminderHour == hour,
+                                onClick = { onDailyReminderChange(true, hour) },
+                                label = { Text(label, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ChefPalette.Gold,
+                                    selectedLabelColor = ChefPalette.EspressoBg
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -323,6 +375,84 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, ChefPalette.Gold)
                 ) {
                     Text("Replay Welcome & Setup Tour", color = ChefPalette.GoldLight, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        // QuantumRho Publisher & Organic Share / Rate Card
+        item {
+            SettingsCard("About QuantumRho") {
+                Text(
+                    "Built by QuantumRho — Offline-First AI Engineering",
+                    color = ChefPalette.Cream,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Website: quantumrho.com  •  Support: contact@quantumrho.com",
+                    fontSize = 12.sp,
+                    color = ChefPalette.MutedSand
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val marketIntent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("market://details?id=com.chefai.app")
+                            )
+                            val webIntent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://play.google.com/store/apps/details?id=com.chefai.app")
+                            )
+                            runCatching { context.startActivity(marketIntent) }
+                                .onFailure { runCatching { context.startActivity(webIntent) } }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ChefPalette.Gold)
+                    ) {
+                        Text("Rate on Play", color = ChefPalette.GoldLight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Chef Aika — Offline Fridge Recipes AI")
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "Turn what's in your fridge into delicious meals 100% offline with Chef Aika (412 recipes, 2,000+ Dish AI, zero ads) by QuantumRho:\nhttps://play.google.com/store/apps/details?id=com.chefai.app"
+                                )
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Chef Aika"))
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ChefPalette.SageGreen)
+                    ) {
+                        Text("Share App", color = ChefPalette.SageGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.quantumrho.com/"))
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ChefPalette.WarmBorder)
+                ) {
+                    Text("Visit quantumrho.com", color = ChefPalette.Cream, fontSize = 12.5.sp)
                 }
             }
         }

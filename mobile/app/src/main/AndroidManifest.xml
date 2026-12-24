@@ -10,7 +10,8 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Runtime permissions (minimal Play Store footprint — zero INTERNET, zero RECORD_AUDIO needed) -->
+    <!-- Runtime permissions (minimal Play Store footprint — strip transitive ML Kit INTERNET telemetry) -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -37,6 +38,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.ChefAI"

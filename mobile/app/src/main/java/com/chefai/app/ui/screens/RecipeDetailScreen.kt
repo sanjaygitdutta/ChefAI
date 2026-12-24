@@ -1,5 +1,6 @@
 package com.chefai.app.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
@@ -51,15 +53,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chefai.app.data.local.PantryItemEntity
 import com.chefai.app.data.model.RecipeDetail
+import com.chefai.app.data.model.StockStatus
+import com.chefai.app.domain.engine.DailyKitchenPlanner
 import com.chefai.app.domain.engine.IngredientNormalizer
 import com.chefai.app.domain.engine.IngredientSubstitutionEngine
 import com.chefai.app.domain.engine.SubstitutionAdvice
 import com.chefai.app.ui.components.CuisineArtHeader
+import com.chefai.app.ui.components.GroceryCheckInDialog
 import com.chefai.app.ui.theme.ChefPalette
 
 @Composable
@@ -70,6 +76,7 @@ fun RecipeDetailScreen(
     onToggleFavorite: () -> Unit,
     onDeleteCustom: (() -> Unit)? = null,
     onLogMeal: (() -> Unit)? = null,
+    onSubmitPostCookCheckIn: ((Map<PantryItemEntity, StockStatus>, Boolean) -> Unit)? = null,
     onStartCookAlong: (servings: Int) -> Unit,
     onAddMissingToShopping: (List<String>) -> Unit,
     onStartQuickTimer: (seconds: Int, label: String) -> Unit
@@ -86,9 +93,15 @@ fun RecipeDetailScreen(
         return
     }
 
+    val context = LocalContext.current
     var desiredServings by remember(recipe.id) { mutableIntStateOf(recipe.servings) }
     var substitutionModal by remember { mutableStateOf<SubstitutionAdvice?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showPostCookCheckIn by remember { mutableStateOf(false) }
+
+    val usedPantryItems = remember(recipe.id, pantryItems) {
+        DailyKitchenPlanner.findPantryItemsUsedInRecipe(recipe, pantryItems)
+    }
 
     val scale = desiredServings.toDouble() / recipe.servings.coerceAtLeast(1).toDouble()
     val pantrySet = remember(pantryItems) { pantryItems.map { it.normalizedName }.toSet() }
@@ -130,6 +143,33 @@ fun RecipeDetailScreen(
                                 tint = ChefPalette.FieryRed
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = {
+                            val shareBody = buildString {
+                                append("🍳 ${recipe.name} (${recipe.totalMinutes}m • ${recipe.caloriesPerServing} kcal • ${recipe.proteinGrams}g protein)\n\n")
+                                append("Ingredients ($desiredServings servings):\n")
+                                recipe.ingredients.take(10).forEach { ing ->
+                                    append("• ${ing.formatScaled(scale)}\n")
+                                }
+                                append("\nCooked 100% offline with Chef Aika by QuantumRho — Free on Google Play:\n")
+                                append("https://play.google.com/store/apps/details?id=com.chefai.app")
+                            }
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Recipe: ${recipe.name} — Chef Aika")
+                                putExtra(Intent.EXTRA_TEXT, shareBody)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Recipe"))
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share recipe",
+                            tint = ChefPalette.GoldLight
+                        )
                     }
                     IconButton(onClick = onToggleFavorite) {
                         Icon(
@@ -209,7 +249,13 @@ fun RecipeDetailScreen(
                         if (onLogMeal != null) {
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
-                                onClick = onLogMeal,
+                                onClick = {
+                                    if (usedPantryItems.isNotEmpty() && onSubmitPostCookCheckIn != null) {
+                                        showPostCookCheckIn = true
+                                    } else {
+                                        onLogMeal()
+                                    }
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(44.dp),
@@ -219,10 +265,13 @@ fun RecipeDetailScreen(
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = ChefPalette.SageGreen)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "Log 1 Serving (${recipe.caloriesPerServing} kcal • ${recipe.proteinGrams}g P)",
+                                    if (usedPantryItems.isNotEmpty() && onSubmitPostCookCheckIn != null)
+                                        "I Cooked This • Update Stock & Log (${recipe.caloriesPerServing} kcal)"
+                                    else
+                                        "Log 1 Serving (${recipe.caloriesPerServing} kcal • ${recipe.proteinGrams}g P)",
                                     color = ChefPalette.SageGreen,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
+                                    fontSize = 12.5.sp
                                 )
                             }
                         }
@@ -459,6 +508,23 @@ fun RecipeDetailScreen(
                 TextButton(onClick = { showDeleteConfirm = false }) {
                     Text("Cancel", color = ChefPalette.MutedSand)
                 }
+            }
+        )
+    }
+    if (showPostCookCheckIn && usedPantryItems.isNotEmpty() && onSubmitPostCookCheckIn != null) {
+        GroceryCheckInDialog(
+            title = "I Cooked ${recipe.name}!",
+            subtitle = "1-tap update for ingredients used — we'll refresh your fridge & log your macros:",
+            items = usedPantryItems,
+            confirmLabel = "Save Stock & Log",
+            dismissLabel = "Just Log Meal",
+            onDismiss = {
+                showPostCookCheckIn = false
+                onLogMeal?.invoke()
+            },
+            onConfirm = { updates, addLow ->
+                showPostCookCheckIn = false
+                onSubmitPostCookCheckIn(updates, addLow)
             }
         )
     }

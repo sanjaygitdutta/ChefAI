@@ -20,6 +20,9 @@ interface PantryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<PantryItemEntity>)
 
+    @Query("UPDATE pantry_items SET stockLevel = :stockLevel WHERE id = :id")
+    suspend fun updateStockLevel(id: Long, stockLevel: String)
+
     @Query("DELETE FROM pantry_items WHERE id = :id")
     suspend fun deleteById(id: Long)
 
@@ -31,6 +34,9 @@ interface PantryDao {
 interface RecipeDao {
     @Query("SELECT * FROM recipes ORDER BY isCustomGenerated DESC, isFavorite DESC, name ASC")
     fun observeAll(): Flow<List<RecipeEntity>>
+
+    @Query("SELECT * FROM recipes")
+    suspend fun getAllOnce(): List<RecipeEntity>
 
     @Query("SELECT * FROM recipes WHERE isFavorite = 1 OR isCustomGenerated = 1 ORDER BY createdAtMillis DESC")
     fun observeCookbook(): Flow<List<RecipeEntity>>
@@ -67,6 +73,9 @@ interface RecipeDao {
 interface ShoppingDao {
     @Query("SELECT * FROM shopping_items ORDER BY isChecked ASC, addedAtMillis DESC")
     fun observeAll(): Flow<List<ShoppingItemEntity>>
+
+    @Query("SELECT * FROM shopping_items WHERE isChecked = 0")
+    suspend fun getActiveOnce(): List<ShoppingItemEntity>
 
     @Query("SELECT * FROM shopping_items WHERE normalizedName = :normalizedName AND isChecked = 0 LIMIT 1")
     suspend fun findActiveByName(normalizedName: String): ShoppingItemEntity?

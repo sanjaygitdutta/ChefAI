@@ -13,8 +13,12 @@ import com.chefai.app.data.model.DailyNutritionSummary
 import com.chefai.app.data.model.IngredientCategory
 import com.chefai.app.data.model.MatchedRecipe
 import com.chefai.app.data.model.RecipeDetail
+import com.chefai.app.data.model.StockStatus
 import com.chefai.app.data.model.UserPreferences
 import com.chefai.app.data.repository.ChefRepository
+import com.chefai.app.domain.engine.DailyDietaryPlan
+import com.chefai.app.domain.engine.DailyKitchenPlanner
+import com.chefai.app.domain.engine.GroceryPulse
 import com.chefai.app.domain.engine.OfflineRecipeGeneratorEngine
 import com.chefai.app.domain.engine.RecipeMatcherEngine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,6 +109,36 @@ class MainViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val groceryPulse: StateFlow<GroceryPulse> = combine(
+        pantryItems,
+        shoppingItems,
+        matchedRecipes
+    ) { pantry, shopping, matched ->
+        DailyKitchenPlanner.buildGroceryPulse(
+            pantry = pantry,
+            shoppingItems = shopping,
+            matchedRecipes = matched,
+            todayEpochDay = LocalDate.now().toEpochDay()
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GroceryPulse())
+
+    val dailyDietaryPlan: StateFlow<DailyDietaryPlan> = combine(
+        allRecipes,
+        pantryItems,
+        preferences,
+        todayNutrition,
+        groceryPulse
+    ) { recipes, pantry, prefs, nutrition, pulse ->
+        DailyKitchenPlanner.buildDailyDietaryPlan(
+            allRecipes = recipes,
+            pantry = pantry,
+            preferences = prefs,
+            todayNutrition = nutrition,
+            pulse = pulse,
+            todayEpochDay = LocalDate.now().toEpochDay()
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyDietaryPlan())
+
     fun clearBanner() {
         _statusBanner.value = null
     }
@@ -180,6 +214,78 @@ class MainViewModel(
         viewModelScope.launch { repository.removePantryItem(id) }
     }
 
+    fun togglePantryStockLevel(item: PantryItemEntity) {
+        val next = if (StockStatus.fromDb(item.stockLevel) == StockStatus.LOW) {
+            StockStatus.PLENTY
+        } else {
+            StockStatus.LOW
+        }
+        viewModelScope.launch {
+            repository.updatePantryStockLevel(item.id, next)
+            _statusBanner.value = "${item.name} marked ${next.label}"
+        }
+    }
+
+    fun applyGroceryCheckIn(
+        updates: Map<PantryItemEntity, StockStatus>,
+        addLowToShopping: Boolean = true,
+        sourceLabel: String = "Daily Check-In",
+        cookedRecipe: RecipeDetail? = null,
+        servingsLogged: Int = 1
+    ) {
+        viewModelScope.launch {
+            val today = LocalDate.now().toEpochDay()
+            val (lowCount, addedToBuy) = repository.applyGroceryCheckIn(
+                updates = updates,
+                addLowToShopping = addLowToShopping,
+                sourceLabel = sourceLabel
+            )
+            prefsRepository.markGroceryCheckInDone(today)
+
+            if (cookedRecipe != null) {
+                repository.markRecipeCooked(cookedRecipe.id)
+                repository.logMeal(cookedRecipe, servings = servingsLogged, epochDay = today)
+            }
+
+            val parts = buildList {
+                if (cookedRecipe != null) add("logged ${cookedRecipe.name}")
+                if (lowCount > 0) add("$lowCount running low")
+                if (addedToBuy > 0) add("$addedToBuy added to Shopping List")
+            }
+            _statusBanner.value = if (parts.isEmpty()) {
+                "Kitchen stock is all up to date!"
+            } else {
+                "Updated: ${parts.joinToString(" • ")}"
+            }
+        }
+    }
+
+    fun dismissDailyCheckInToday() {
+        viewModelScope.launch {
+            prefsRepository.markGroceryCheckInDone(LocalDate.now().toEpochDay())
+            _statusBanner.value = "All groceries confirmed in stock for today!"
+        }
+    }
+
+    fun addAllLowStockToShopping() {
+        val low = groceryPulse.value.runningLowItems
+        if (low.isEmpty()) return
+        viewModelScope.launch {
+            val added = repository.addLowStockToShoppingList(low)
+            _statusBanner.value = if (added > 0) {
+                "Added $added low-stock item(s) to Shopping List"
+            } else {
+                "All low-stock items are already on your Shopping List"
+            }
+        }
+    }
+
+    fun updateDailyReminder(enabled: Boolean, hour: Int) {
+        viewModelScope.launch {
+            prefsRepository.updateDailyReminder(enabled, hour)
+        }
+    }
+
     fun clearPantry() {
         viewModelScope.launch {
             repository.clearPantry()
@@ -248,7 +354,12 @@ class MainViewModel(
     }
 
     fun addShoppingItem(name: String, quantity: String? = null) {
-        viewModelScope.launch { repository.addShoppingItem(name, quantity) }
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch {
+            repository.addShoppingItem(cleaned, quantity)
+            _statusBanner.value = "Added $cleaned to Shopping List"
+        }
     }
 
     fun addMissingToShoppingList(missing: List<String>, recipeName: String) {
@@ -287,12 +398,16 @@ class MainViewModel(
         skillLevel: CookingSkill,
         defaultServings: Int,
         appliances: Set<String>,
-        persona: ChefPersona
+        persona: ChefPersona,
+        starterStaples: List<String> = emptyList()
     ) {
         viewModelScope.launch {
             prefsRepository.completeOnboarding(
                 dietaryTags, allergies, skillLevel, defaultServings, appliances, persona
             )
+            if (starterStaples.isNotEmpty() && repository.getPantrySnapshotOnce().isEmpty()) {
+                repository.addPantryItemsBulk(starterStaples)
+            }
         }
     }
 

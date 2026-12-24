@@ -28,6 +28,7 @@ build/
 mobile/local.properties
 mobile/keystore.properties
 mobile/.gradle/
+mobile/.kotlin/
 mobile/.idea/
 mobile/app/build/
 mobile/build/

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chef Aika</string>
+    <string name="app_tagline">Offline-Kühlschrank-Koch &amp; Diätplaner</string>
+    <string name="timer_channel_name">Küchentimer</string>
+    <string name="timer_channel_desc">Live-Countdown-Benachrichtigungen für aktive Kochtimer</string>
+    <string name="timer_alert_channel_name">Timer-Alarme</string>
+    <string name="timer_alert_channel_desc">Benachrichtigungen, wenn ein Küchentimer abläuft</string>
+    <string name="food_safety_disclaimer">Alle Rezepte und Zutatenerkennungen erfolgen lokal auf dem Gerät als Orientierung. Bitte prüfen Sie Allergene, Frische und sichere Gartemperaturen selbst.</string>
+</resources>

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +14,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -86,25 +89,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.chefai.app.data.model.RecipeDetail
 import com.chefai.app.domain.scanner.DetectedGrocery
 import com.chefai.app.domain.scanner.DetectionSource
 import com.chefai.app.domain.scanner.DishRecognitionResult
 import com.chefai.app.domain.scanner.FoodLabelResolver
+import com.chefai.app.domain.scanner.ImageMemoryHelper
 import com.chefai.app.domain.scanner.OfflineDishRecognizer
 import com.chefai.app.domain.scanner.OfflineVisionMapper
 import com.chefai.app.ui.components.CuisineArtHeader
 import com.chefai.app.ui.theme.ChefPalette
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.common.model.LocalModel
+import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeler
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.custom.CustomImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class ScanMode { SMART_AUTO, IDENTIFY_DISH, BARCODE }
 
@@ -155,41 +166,42 @@ fun ScannerScreen(
     var pendingBarcodeToName by remember { mutableStateOf<String?>(null) }
     var barcodeLabelDraft by remember { mutableStateOf("") }
 
+    // Cap camera capture at ~1280x720 (10x less RAM than 12-50 MP frames while razor-sharp for OCR & AI)
     val imageCapture = remember {
+        val resolutionSelector = ResolutionSelector.Builder()
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(1280, 720),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setResolutionSelector(resolutionSelector)
             .build()
     }
 
-    // Dual specialized on-device TFLite models (100% offline, Apache-2.0, zero cloud cost)
+    // Lazy, mode-scoped, lifecycle-released ML Kit & TFLite engines to keep Anonymous RSS low
     val foodLabelResolver = remember { FoodLabelResolver.fromAssets(context) }
-    val foodDishLabeler = remember {
-        val model = LocalModel.Builder().setAssetFilePath("food_v1.tflite").build()
-        val options = CustomImageLabelerOptions.Builder(model)
-            .setConfidenceThreshold(0.15f)
-            .setMaxResultCount(5)
-            .build()
-        ImageLabeling.getClient(options)
-    }
-    val produceLabeler = remember {
-        val model = LocalModel.Builder().setAssetFilePath("produce_v1.tflite").build()
-        val options = CustomImageLabelerOptions.Builder(model)
-            .setConfidenceThreshold(0.30f)
-            .setMaxResultCount(5)
-            .build()
-        ImageLabeling.getClient(options)
-    }
-    val textRecognizer = remember {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    }
-    val barcodeScanner = remember { BarcodeScanning.getClient() }
+    val visionPool = remember { LazyVisionPool() }
 
-    DisposableEffect(Unit) {
+    // Immediately release inactive heavy TFLite models when user switches scan mode
+    LaunchedEffect(scanMode) {
+        visionPool.trimForMode(scanMode)
+    }
+
+    // Release all native ML Kit / TFLite memory whenever UI is hidden (ON_STOP) or screen exits
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                visionPool.releaseAll()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            foodDishLabeler.close()
-            produceLabeler.close()
-            textRecognizer.close()
-            barcodeScanner.close()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            visionPool.releaseAll()
         }
     }
 
@@ -229,9 +241,14 @@ fun ScannerScreen(
     }
 
     fun analyzeInputImage(image: InputImage, onFinally: () -> Unit = {}) {
+        visionPool.beginScan()
+        val finishScan: () -> Unit = {
+            onFinally()
+            visionPool.endScan()
+        }
         when (scanMode) {
             ScanMode.BARCODE -> {
-                barcodeScanner.process(image)
+                visionPool.barcodeScanner().process(image)
                     .addOnSuccessListener { barcodes ->
                         val rawCodes = barcodes.mapNotNull { it.rawValue?.trim() }.filter { it.isNotEmpty() }
                         if (rawCodes.isEmpty()) {
@@ -266,12 +283,12 @@ fun ScannerScreen(
                         isScanning = false
                         statusText = "Barcode scan failed. Try better light or another angle."
                     }
-                    .addOnCompleteListener { onFinally() }
+                    .addOnCompleteListener { finishScan() }
             }
 
             ScanMode.IDENTIFY_DISH -> {
-                val ocrTask = textRecognizer.process(image)
-                val dishTask = foodDishLabeler.process(image)
+                val ocrTask = visionPool.textRecognizer().process(image)
+                val dishTask = visionPool.foodDishLabeler().process(image)
                 Tasks.whenAllComplete(ocrTask, dishTask)
                     .addOnCompleteListener {
                         val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
@@ -298,13 +315,13 @@ fun ScannerScreen(
                             else ->
                                 "Not 100% sure — top guess is ${identified.detectedLabel} (${identified.confidencePercent}%). Tap the right dish below!"
                         }
-                        onFinally()
+                        finishScan()
                     }
             }
 
             ScanMode.SMART_AUTO -> {
-                val ocrTask = textRecognizer.process(image)
-                val produceTask = produceLabeler.process(image)
+                val ocrTask = visionPool.textRecognizer().process(image)
+                val produceTask = visionPool.produceLabeler().process(image)
                 Tasks.whenAllComplete(ocrTask, produceTask)
                     .addOnCompleteListener {
                         val rawText = if (ocrTask.isSuccessful) ocrTask.result?.text.orEmpty() else ""
@@ -335,7 +352,7 @@ fun ScannerScreen(
                                 statusText = "Couldn't read a label or exact produce match — try turning on Flash, holding 1 item closer, or type it below."
                             }
                         }
-                        onFinally()
+                        finishScan()
                     }
             }
         }
@@ -392,13 +409,18 @@ fun ScannerScreen(
             } else {
                 "Scanning photo offline..."
             }
-            runCatching {
-                InputImage.fromFilePath(context, uri)
-            }.onSuccess { input ->
-                analyzeInputImage(input)
-            }.onFailure {
-                isScanning = false
-                statusText = "Could not load selected image."
+            scope.launch {
+                val decoded = withContext(Dispatchers.IO) {
+                    ImageMemoryHelper.loadDownsampledForMlKit(context, uri, maxDimension = 1280)
+                }
+                if (decoded != null) {
+                    analyzeInputImage(decoded.inputImage) {
+                        decoded.recycle()
+                    }
+                } else {
+                    isScanning = false
+                    statusText = "Could not load selected image."
+                }
             }
         }
     }
@@ -1074,4 +1096,114 @@ private fun CameraPreviewBox(
     }
 
     AndroidView(factory = { previewView }, modifier = modifier)
+}
+
+/**
+ * Mode-scoped, lazy, lifecycle-safe pool for heavy native ML Kit & TFLite engines.
+ *
+ * Ensures food_v1.tflite (21 MB) and produce_v1.tflite (5.4 MB) are never loaded simultaneously,
+ * defers allocation until an actual scan runs, and releases all native interpreters when the app
+ * backgrounds (ON_STOP) or closes — safely waiting for any in-flight scan to complete first.
+ */
+private class LazyVisionPool {
+    private var foodDish: ImageLabeler? = null
+    private var produce: ImageLabeler? = null
+    private var textRec: TextRecognizer? = null
+    private var barcode: BarcodeScanner? = null
+
+    private var inFlightScans = 0
+    private var pendingReleaseAll = false
+
+    @Synchronized
+    fun beginScan() {
+        inFlightScans += 1
+        pendingReleaseAll = false
+    }
+
+    @Synchronized
+    fun endScan() {
+        inFlightScans = (inFlightScans - 1).coerceAtLeast(0)
+        if (inFlightScans == 0 && pendingReleaseAll) {
+            pendingReleaseAll = false
+            closeAllInternal()
+        }
+    }
+
+    @Synchronized
+    fun foodDishLabeler(): ImageLabeler {
+        if (foodDish == null) {
+            val model = LocalModel.Builder().setAssetFilePath("food_v1.tflite").build()
+            val options = CustomImageLabelerOptions.Builder(model)
+                .setConfidenceThreshold(0.15f)
+                .setMaxResultCount(5)
+                .build()
+            foodDish = ImageLabeling.getClient(options)
+        }
+        return foodDish!!
+    }
+
+    @Synchronized
+    fun produceLabeler(): ImageLabeler {
+        if (produce == null) {
+            val model = LocalModel.Builder().setAssetFilePath("produce_v1.tflite").build()
+            val options = CustomImageLabelerOptions.Builder(model)
+                .setConfidenceThreshold(0.30f)
+                .setMaxResultCount(5)
+                .build()
+            produce = ImageLabeling.getClient(options)
+        }
+        return produce!!
+    }
+
+    @Synchronized
+    fun textRecognizer(): TextRecognizer {
+        if (textRec == null) {
+            textRec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        }
+        return textRec!!
+    }
+
+    @Synchronized
+    fun barcodeScanner(): BarcodeScanner {
+        if (barcode == null) {
+            barcode = BarcodeScanning.getClient()
+        }
+        return barcode!!
+    }
+
+    @Synchronized
+    fun trimForMode(activeMode: ScanMode) {
+        if (inFlightScans > 0) return
+        when (activeMode) {
+            ScanMode.SMART_AUTO -> {
+                runCatching { foodDish?.close() }; foodDish = null
+                runCatching { barcode?.close() }; barcode = null
+            }
+            ScanMode.IDENTIFY_DISH -> {
+                runCatching { produce?.close() }; produce = null
+                runCatching { barcode?.close() }; barcode = null
+            }
+            ScanMode.BARCODE -> {
+                runCatching { foodDish?.close() }; foodDish = null
+                runCatching { produce?.close() }; produce = null
+                runCatching { textRec?.close() }; textRec = null
+            }
+        }
+    }
+
+    @Synchronized
+    fun releaseAll() {
+        if (inFlightScans > 0) {
+            pendingReleaseAll = true
+            return
+        }
+        closeAllInternal()
+    }
+
+    private fun closeAllInternal() {
+        runCatching { foodDish?.close() }; foodDish = null
+        runCatching { produce?.close() }; produce = null
+        runCatching { textRec?.close() }; textRec = null
+        runCatching { barcode?.close() }; barcode = null
+    }
 }

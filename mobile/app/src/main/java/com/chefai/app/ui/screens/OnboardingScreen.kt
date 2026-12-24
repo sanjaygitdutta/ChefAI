@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -74,11 +76,26 @@ import com.chefai.app.data.model.ChefPersona
 import com.chefai.app.data.model.CookingSkill
 import com.chefai.app.data.model.DietaryTag
 import com.chefai.app.data.model.KitchenAppliance
-import com.chefai.app.ui.components.ChefHeroCrest
+import com.chefai.app.ui.components.WelcomeHeroPhotoBanner
 import com.chefai.app.ui.theme.ChefAiTheme
 import com.chefai.app.ui.theme.ChefPalette
 
 private val COMMON_ALLERGIES = listOf("Peanut", "Dairy", "Gluten", "Egg", "Soy", "Fish", "Shellfish")
+
+fun starterStaplesForProfile(dietaryTags: Set<String>, allergies: Set<String>): List<String> {
+    val isVegan = "vegan" in dietaryTags || ("dairy" in allergies && "egg" in allergies)
+    val isVeg = "vegetarian" in dietaryTags
+    val noDairy = "dairy" in allergies || "dairy-free" in dietaryTags
+    val noEgg = "egg" in allergies
+
+    return when {
+        isVegan -> listOf("Chickpeas", "Tomato", "Onion", "Garlic", "Spinach", "Rice")
+        isVeg && !noDairy -> listOf("Paneer", "Tomato", "Onion", "Garlic", "Spinach", "Yogurt")
+        noEgg && !noDairy -> listOf("Paneer", "Tomato", "Onion", "Garlic", "Spinach", "Cheese")
+        noDairy && !noEgg -> listOf("Eggs", "Tomato", "Onion", "Garlic", "Spinach", "Rice")
+        else -> listOf("Eggs", "Onion", "Tomato", "Garlic", "Cheese", "Spinach")
+    }
+}
 
 @Composable
 fun OnboardingScreen(
@@ -88,13 +105,15 @@ fun OnboardingScreen(
     initialServings: Int = 2,
     initialAppliances: Set<String> = setOf("stovetop", "oven", "microwave", "no-cook"),
     initialPersona: ChefPersona = ChefPersona.WARM,
+    defaultPreloadStaples: Boolean = true,
     onComplete: (
         dietaryTags: Set<String>,
         allergies: Set<String>,
         skillLevel: CookingSkill,
         defaultServings: Int,
         appliances: Set<String>,
-        persona: ChefPersona
+        persona: ChefPersona,
+        starterStaples: List<String>
     ) -> Unit
 ) {
     var step by remember { mutableIntStateOf(0) }
@@ -104,6 +123,11 @@ fun OnboardingScreen(
     var selectedSkill by remember { mutableStateOf(initialSkill) }
     var defaultServings by remember { mutableIntStateOf(initialServings) }
     var selectedPersona by remember { mutableStateOf(initialPersona) }
+    var preloadStaples by remember { mutableStateOf(defaultPreloadStaples) }
+
+    val computedStarters = remember(selectedDietary, selectedAllergies) {
+        starterStaplesForProfile(selectedDietary, selectedAllergies)
+    }
 
     fun finishOnboarding() {
         onComplete(
@@ -112,7 +136,8 @@ fun OnboardingScreen(
             selectedSkill,
             defaultServings,
             selectedAppliances,
-            selectedPersona
+            selectedPersona,
+            if (preloadStaples) computedStarters else emptyList()
         )
     }
 
@@ -223,7 +248,10 @@ fun OnboardingScreen(
                     )
                     else -> PersonaChoiceStep(
                         selectedPersona = selectedPersona,
-                        onSelectPersona = { selectedPersona = it }
+                        onSelectPersona = { selectedPersona = it },
+                        preloadStaples = preloadStaples,
+                        onTogglePreloadStaples = { preloadStaples = it },
+                        starterPreview = computedStarters
                     )
                 }
             }
@@ -293,74 +321,91 @@ private fun WelcomeHeroStep() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(10.dp))
+        // Edge-to-edge editorial culinary photography hero
+        WelcomeHeroPhotoBanner(height = 242.dp)
 
-        ChefHeroCrest(size = 148.dp)
-
-        Spacer(Modifier.height(16.dp))
-
-        Box(
+        Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(ChefPalette.SageGreen.copy(alpha = 0.14f))
-                .border(1.dp, ChefPalette.SageGreen.copy(alpha = 0.45f), RoundedCornerShape(50))
-                .padding(horizontal = 12.dp, vertical = 5.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Spacer(Modifier.height(6.dp))
+
             Text(
-                text = "100% OFFLINE • PRIVATE • ZERO SUBSCRIPTIONS",
-                color = ChefPalette.SageGreen,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.7.sp
+                text = "Cook Amazing Meals\nFrom What You Have",
+                style = MaterialTheme.typography.displaySmall,
+                color = ChefPalette.Cream,
+                textAlign = TextAlign.Center
             )
+
+            Spacer(Modifier.height(10.dp))
+
+            // Crisp 3-pill trust strip
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WelcomeTrustPill("100% Offline", ChefPalette.SageGreen)
+                WelcomeTrustPill("412 Recipes", ChefPalette.GoldLight)
+                WelcomeTrustPill("2,000+ Dish AI", ChefPalette.Amber)
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Scan labels or plated dishes on-device, track live fridge stock with 1 tap, and cook hands-free — zero subscriptions.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ChefPalette.MutedSand,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                WelcomeFeatureTile(
+                    icon = Icons.Rounded.CameraAlt,
+                    accent = ChefPalette.Gold,
+                    title = "Label, Produce & 2,000-Dish AI",
+                    subtitle = "Runs privately on your phone — no photos ever leave your device."
+                )
+                WelcomeFeatureTile(
+                    icon = Icons.Rounded.GraphicEq,
+                    accent = ChefPalette.Amber,
+                    title = "Live Grocery Stock & Daily Diet Picks",
+                    subtitle = "1-tap post-cook updates show what you have & what to buy next."
+                )
+                WelcomeFeatureTile(
+                    icon = Icons.Rounded.Shield,
+                    accent = ChefPalette.SageGreen,
+                    title = "Hands-Free Voice & Allergy Guard",
+                    subtitle = "Spoken step coaching, multi-timers & strict allergen filtering."
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
         }
+    }
+}
 
-        Spacer(Modifier.height(18.dp))
-
+@Composable
+private fun WelcomeTrustPill(text: String, accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
         Text(
-            text = "Turn Your Fridge\nInto Tonight's Feast",
-            style = MaterialTheme.typography.displaySmall,
-            color = ChefPalette.Cream,
-            textAlign = TextAlign.Center
+            text = text,
+            color = accent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
         )
-
-        Spacer(Modifier.height(10.dp))
-
-        Text(
-            text = "Scan grocery labels, fresh produce, or finished meals with on-device Food AI, discover instant zero-waste recipes, and cook hands-free.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = ChefPalette.MutedSand,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(26.dp))
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            WelcomeFeatureTile(
-                icon = Icons.Rounded.CameraAlt,
-                accent = ChefPalette.Gold,
-                title = "Offline Label, Produce & Dish AI",
-                subtitle = "Reads grocery labels (OCR), fresh produce, barcodes & 2,000+ plated dishes right on your phone."
-            )
-            WelcomeFeatureTile(
-                icon = Icons.Rounded.GraphicEq,
-                accent = ChefPalette.Amber,
-                title = "Hands-Free Cook-Along Mode",
-                subtitle = "Spoken step narration, big one-tap controls, ingredient swaps & background multi-timers."
-            )
-            WelcomeFeatureTile(
-                icon = Icons.Rounded.Shield,
-                accent = ChefPalette.SageGreen,
-                title = "Zero-Waste & Allergy Guard",
-                subtitle = "Prioritizes expiring ingredients first and strictly hides flagged allergens."
-            )
-        }
-
-        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -594,7 +639,10 @@ private fun KitchenProfileStep(
 @Composable
 private fun PersonaChoiceStep(
     selectedPersona: ChefPersona,
-    onSelectPersona: (ChefPersona) -> Unit
+    onSelectPersona: (ChefPersona) -> Unit,
+    preloadStaples: Boolean,
+    onTogglePreloadStaples: (Boolean) -> Unit,
+    starterPreview: List<String>
 ) {
     Column(
         modifier = Modifier
@@ -645,6 +693,45 @@ private fun PersonaChoiceStep(
             selected = selectedPersona == ChefPersona.RAMSAY_PLAYFUL,
             onClick = { onSelectPersona(ChefPersona.RAMSAY_PLAYFUL) }
         )
+
+        // Instant-Alive Starter Fridge Toggle (auto-tailored to diet & allergies!)
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onTogglePreloadStaples(!preloadStaples) },
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = ChefPalette.SageGreen.copy(alpha = 0.12f)),
+            border = BorderStroke(1.dp, ChefPalette.SageGreen.copy(alpha = 0.45f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Checkbox(
+                    checked = preloadStaples,
+                    onCheckedChange = onTogglePreloadStaples,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = ChefPalette.SageGreen,
+                        checkmarkColor = ChefPalette.EspressoBg
+                    )
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Start with 6 everyday kitchen staples",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ChefPalette.Cream
+                    )
+                    Text(
+                        text = starterPreview.joinToString(", ") + " — instant matches right away!",
+                        fontSize = 11.5.sp,
+                        color = ChefPalette.MutedSand
+                    )
+                }
+            }
+        }
 
         Spacer(Modifier.height(12.dp))
     }
@@ -784,6 +871,6 @@ private fun OnboardingGroupCard(
 @Composable
 private fun OnboardingPreview() {
     ChefAiTheme {
-        OnboardingScreen(onComplete = { _, _, _, _, _, _ -> })
+        OnboardingScreen(onComplete = { _, _, _, _, _, _, _ -> })
     }
 }

@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BarcodeCacheEntity::class,
         MealLogEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class ChefDatabase : RoomDatabase() {
@@ -65,13 +65,21 @@ abstract class ChefDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `pantry_items` ADD COLUMN `stockLevel` TEXT NOT NULL DEFAULT 'FULL'"
+                )
+            }
+        }
+
         fun create(context: Context): ChefDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 ChefDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration()
                 .build()
     }

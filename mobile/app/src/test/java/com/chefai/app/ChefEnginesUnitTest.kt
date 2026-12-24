@@ -1,11 +1,14 @@
 package com.chefai.app
 
 import com.chefai.app.data.local.PantryItemEntity
+import com.chefai.app.data.local.ShoppingItemEntity
 import com.chefai.app.data.model.ChefPersona
+import com.chefai.app.data.model.DailyNutritionSummary
 import com.chefai.app.data.model.RecipeDetail
 import com.chefai.app.data.model.RecipeIngredient
 import com.chefai.app.data.model.RecipeStep
 import com.chefai.app.data.model.UserPreferences
+import com.chefai.app.domain.engine.DailyKitchenPlanner
 import com.chefai.app.domain.engine.IngredientNormalizer
 import com.chefai.app.domain.engine.IngredientSubstitutionEngine
 import com.chefai.app.domain.engine.OfflineRecipeGeneratorEngine
@@ -15,6 +18,7 @@ import com.chefai.app.domain.engine.VoiceIntent
 import com.chefai.app.domain.scanner.DetectedGrocery
 import com.chefai.app.domain.scanner.DetectionSource
 import com.chefai.app.domain.scanner.FoodLabelResolver
+import com.chefai.app.domain.scanner.ImageSamplingMath
 import com.chefai.app.domain.scanner.OfflineDishRecognizer
 import com.chefai.app.domain.scanner.OfflineVisionMapper
 import org.junit.Assert.assertEquals
@@ -323,11 +327,101 @@ class ChefEnginesUnitTest {
         assertTrue(dairyFreeCurry.matchingRecipes.any { it.id == "r_chole" })
     }
 
+    @Test
+    fun dailyKitchenPlanner_tracksLiveStockBuyNextAndRespectsDietAndAllergies() {
+        val today = 20_500L
+        val pantry = listOf(
+            PantryItemEntity(id = 1, name = "Spinach", normalizedName = "spinach", stockLevel = "FULL", expiryEpochDay = today + 1),
+            PantryItemEntity(id = 2, name = "Onion", normalizedName = "onion", stockLevel = "LOW"),
+            PantryItemEntity(id = 3, name = "Tomato", normalizedName = "tomato", stockLevel = "FULL")
+        )
+        val shopping = listOf(
+            ShoppingItemEntity(id = 1, name = "Garlic", normalizedName = "garlic", isChecked = false)
+        )
+
+        val paneerDish = sampleRecipe(
+            id = "r_paneer",
+            name = "Palak Paneer Bowl",
+            allergens = listOf("dairy"),
+            ingredients = listOf("spinach", "paneer", "onion"),
+            dietaryTags = listOf("vegetarian", "high-protein"),
+            protein = 28
+        )
+        val tofuDish = sampleRecipe(
+            id = "r_tofu",
+            name = "Spinach Tofu Scramble",
+            allergens = emptyList(),
+            ingredients = listOf("spinach", "tofu", "tomato"),
+            dietaryTags = listOf("vegan", "vegetarian", "high-protein"),
+            protein = 24
+        )
+        val tofuCurry = sampleRecipe(
+            id = "r_tofu_curry",
+            name = "Quick Tomato Tofu Curry",
+            allergens = emptyList(),
+            ingredients = listOf("tomato", "tofu", "onion"),
+            dietaryTags = listOf("vegan", "vegetarian", "high-protein"),
+            protein = 26
+        )
+        val catalog = listOf(paneerDish, tofuDish, tofuCurry)
+        val prefs = UserPreferences(
+            dietaryTags = setOf("vegan", "high-protein"),
+            allergies = setOf("dairy"),
+            dailyProteinGoal = 90
+        )
+
+        val matched = RecipeMatcherEngine.rankRecipes(catalog, pantry, prefs, prefs.dietaryTags, todayEpochDay = today)
+        val pulse = DailyKitchenPlanner.buildGroceryPulse(pantry, shopping, matched, todayEpochDay = today)
+
+        assertEquals(2, pulse.inStockCount)
+        assertEquals(1, pulse.runningLowItems.size)
+        assertEquals("Onion", pulse.runningLowItems.first().name)
+        assertEquals(1, pulse.toBuyCount)
+        // Tofu unlocks BOTH vegan high-protein dishes missing 1 ingredient!
+        assertEquals("tofu", pulse.recommendedBuyNext.first().normalizedName)
+        assertEquals(2, pulse.recommendedBuyNext.first().unlockedRecipesCount)
+
+        val plan = DailyKitchenPlanner.buildDailyDietaryPlan(
+            allRecipes = catalog,
+            pantry = pantry,
+            preferences = prefs,
+            todayNutrition = DailyNutritionSummary(calories = 400, proteinGrams = 20, mealsCount = 1),
+            pulse = pulse,
+            todayEpochDay = today
+        )
+        assertTrue(plan.morningOrLightPick != null)
+        assertTrue(plan.mainMealPick != null)
+        // Dairy-allergy user must NEVER be suggested Palak Paneer
+        assertFalse(plan.morningOrLightPick?.recipe?.id == "r_paneer")
+        assertFalse(plan.mainMealPick?.recipe?.id == "r_paneer")
+        assertTrue(plan.coachTip.contains("Spinach", ignoreCase = true))
+
+        // Post-cook matcher finds only fridge items actually used in the dish
+        val usedInTofuDish = DailyKitchenPlanner.findPantryItemsUsedInRecipe(tofuDish, pantry)
+        assertEquals(setOf("spinach", "tomato"), usedInTofuDish.map { it.normalizedName }.toSet())
+    }
+
+    @Test
+    fun imageSamplingMath_capsHighMegapixelPhotosToSafeMemoryBounds() {
+        // 48 MP photo (8000x6000) capped at 1280px -> sampleSize=8 (1000x750, 64x smaller RAM!)
+        assertEquals(8, ImageSamplingMath.computeInSampleSize(8000, 6000, 1280))
+        // 12 MP photo (4000x3000) capped at 1280px -> sampleSize=4 (1000x750)
+        assertEquals(4, ImageSamplingMath.computeInSampleSize(4000, 3000, 1280))
+        // Already compact photo (800x450) capped at 1280px -> sampleSize=1
+        assertEquals(1, ImageSamplingMath.computeInSampleSize(800, 450, 1280))
+        // 800x450 cuisine banner capped at 640px -> sampleSize=2 (400x225 RGB_565 ~ 175 KB!)
+        assertEquals(2, ImageSamplingMath.computeInSampleSize(800, 450, 640))
+        // Defensive bounds
+        assertEquals(1, ImageSamplingMath.computeInSampleSize(0, 0, 1280))
+    }
+
     private fun sampleRecipe(
         id: String,
         name: String,
         allergens: List<String>,
-        ingredients: List<String>
+        ingredients: List<String>,
+        dietaryTags: List<String> = emptyList(),
+        protein: Int = 20
     ) = RecipeDetail(
         id = id,
         name = name,
@@ -338,10 +432,10 @@ class ChefEnginesUnitTest {
         cookMinutes = 10,
         servings = 2,
         caloriesPerServing = 300,
-        proteinGrams = 20,
+        proteinGrams = protein,
         carbsGrams = 30,
         fatGrams = 10,
-        dietaryTags = emptyList(),
+        dietaryTags = dietaryTags,
         allergens = allergens,
         appliances = listOf("stovetop"),
         ingredients = ingredients.map {
