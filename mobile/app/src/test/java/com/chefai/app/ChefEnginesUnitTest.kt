@@ -20,10 +20,14 @@ import com.chefai.app.domain.engine.VoiceCommandRouter
 import com.chefai.app.domain.engine.VoiceIntent
 import com.chefai.app.domain.scanner.DetectedGrocery
 import com.chefai.app.domain.scanner.DetectionSource
-import com.chefai.app.domain.scanner.FoodLabelResolver
 import com.chefai.app.domain.scanner.ImageSamplingMath
 import com.chefai.app.domain.scanner.OfflineDishRecognizer
 import com.chefai.app.domain.scanner.OfflineVisionMapper
+import com.chefai.app.domain.vision.QuantumRhoVisionClient
+import com.chefai.app.domain.vision.ScanQuotaPolicy
+import com.chefai.app.domain.vision.ScanQuotaState
+import com.chefai.app.domain.vision.VisionScanApiOutcome
+import com.chefai.app.domain.vision.VisionScanMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -149,20 +153,6 @@ class ChefEnginesUnitTest {
     }
 
     @Test
-    fun visionMapper_filtersGenericLabelsAndMapsFoodItems() {
-        val mapped = OfflineVisionMapper.mapImageLabels(
-            listOf(
-                "Food" to 0.99f,
-                "Tableware" to 0.95f,
-                "Tomato" to 0.88f,
-                "Broccoli" to 0.72f,
-                "Banana" to 0.30f
-            )
-        )
-        assertEquals(listOf("Tomato", "Broccoli"), mapped)
-    }
-
-    @Test
     fun ocrMapper_extractsPackageLabelsAndIgnoresAllergenWarnings() {
         val sampleLabel = """
             AMUL MALAI PANEER
@@ -183,61 +173,107 @@ class ChefEnginesUnitTest {
     }
 
     @Test
-    fun multimodalMerge_prefersHigherTrustSourceAndNeverFabricatesBroadCategories() {
-        val visual = listOf(DetectedGrocery("Tomato", DetectionSource.VISUAL_AI, 0.75f))
+    fun multimodalMerge_prefersVisionAiAndManualOverLowerTrustSources() {
         val ocr = listOf(DetectedGrocery("Tomato", DetectionSource.LABEL_OCR, 0.94f))
-        val merged = OfflineVisionMapper.mergeDetections(visual, ocr)
+        val ai = listOf(DetectedGrocery("Tomato", DetectionSource.VISION_AI, 0.97f, quantityHint = "3 medium"))
+        val merged = OfflineVisionMapper.mergeDetections(ocr, ai)
 
         assertEquals(1, merged.size)
-        assertEquals(DetectionSource.LABEL_OCR, merged.first().source)
-
-        // Trust guard: vague broad categories & false substrings must NEVER fabricate ingredients
-        val unsafeLabels = listOf(
-            "Meat" to 0.96f,
-            "Dairy" to 0.94f,
-            "Citrus" to 0.91f,
-            "Leafy vegetable" to 0.89f,
-            "Baked goods" to 0.92f,
-            "Sea cucumber" to 0.95f,
-            "Cabbage butterfly" to 0.93f,
-            "Prairie chicken" to 0.97f,
-            "Vegetable" to 0.95f
-        )
-        assertTrue(OfflineVisionMapper.mapVisualDetections(unsafeLabels, 0.35f).isEmpty())
+        assertEquals(DetectionSource.VISION_AI, merged.first().source)
+        assertEquals("3 medium", merged.first().quantityHint)
     }
 
     @Test
-    fun fridgeScanOutcome_splitsConfidentPossibleAndUnreadablePackages() {
-        val outcome = OfflineVisionMapper.analyzeFridgeScan(
-            rawOcrText = "",
-            visualLabels = listOf(
-                "Granny Smith" to 0.85f,
-                "cucumber" to 0.50f,
-                "broccoli" to 0.20f
-            )
-        )
-        assertEquals(listOf("Apple"), outcome.confidentItems.map { it.name })
-        assertEquals(listOf("Cucumber"), outcome.possibleMatches.map { it.name })
-        assertFalse(outcome.sawUnreadablePackage)
+    fun scanQuotaPolicy_enforces3PerDay_midnightReset_adBonusCap_andProUnlimited() {
+        val day1 = 20_500L
+        var state = ScanQuotaState(epochDay = day1)
 
-        val packageOutcome = OfflineVisionMapper.analyzeFridgeScan(
-            rawOcrText = "",
-            visualLabels = listOf("carton" to 0.78f)
-        )
-        assertTrue(packageOutcome.confidentItems.isEmpty())
-        assertTrue(packageOutcome.possibleMatches.isEmpty())
-        assertTrue(packageOutcome.sawUnreadablePackage)
+        assertEquals(3, state.totalRemaining(day1))
+        assertTrue(state.canRunAiScan(day1))
+
+        // Consume all 3 free daily scans
+        state = state.consumeOneScan(day1).consumeOneScan(day1).consumeOneScan(day1)
+        assertEquals(0, state.totalRemaining(day1))
+        assertFalse(state.canRunAiScan(day1))
+
+        // Watch 1 rewarded ad -> +3 bonus scans
+        assertTrue(state.canWatchRewardedAd(day1))
+        state = state.grantRewardedAdBonus(day1)
+        assertEquals(3, state.totalRemaining(day1))
+        assertTrue(state.canRunAiScan(day1))
+
+        // Daily ad reward cap enforced at MAX_AD_REWARDS_PER_DAY (4)
+        repeat(ScanQuotaPolicy.MAX_AD_REWARDS_PER_DAY) {
+            state = state.grantRewardedAdBonus(day1)
+        }
+        assertFalse(state.canWatchRewardedAd(day1))
+
+        // Midnight rollover automatically resets back to 3 fresh free scans
+        val day2 = day1 + 1
+        assertEquals(3, state.totalRemaining(day2))
+        assertTrue(state.canWatchRewardedAd(day2))
+
+        // Pro subscriber always has unlimited scans and never sees rewarded ads
+        val pro = state.copy(isPro = true)
+        assertTrue(pro.canRunAiScan(day1))
+        assertEquals(Int.MAX_VALUE, pro.totalRemaining(day1))
+        assertFalse(pro.canWatchRewardedAd(day1))
     }
 
     @Test
-    fun foodLabelResolver_handlesRawKnowledgeGraphMidsAndBackground() {
-        val resolver = FoodLabelResolver(
-            listOf("__background__", "Palak paneer", "/g/11b8_rxx4d", "Hyderabadi biryani")
-        )
-        assertNull(resolver.resolve(0, "__background__"))
-        assertEquals("Palak paneer", resolver.resolve(1, "/g/112yg39sc"))
-        assertNull(resolver.resolve(2, "/g/11b8_rxx4d"))
-        assertEquals("Hyderabadi biryani", resolver.resolve(3, "Hyderabadi biryani"))
+    fun quantumRhoVisionClient_parsesIngredientsDishAnd429QuotaResponses() {
+        val ingJson = """
+            {
+              "ok": true,
+              "mode": "ingredients",
+              "modelUsed": "gemini-3.1-flash-lite",
+              "quota": { "dailyLimit": 3, "usedToday": 1, "freeRemaining": 2, "bonusRemaining": 0, "remaining": 2, "quotaToken": "tok.sig" },
+              "result": {
+                "isFoodScene": true,
+                "sceneSummary": "Two red onions on a woven mat",
+                "items": [
+                  { "name": "Red Onion", "quantityHint": "2 bulbs", "confidence": 98, "category": "Vegetable" },
+                  { "name": "Blurry Guess", "quantityHint": "", "confidence": 40, "category": "Other" }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val ingOutcome = QuantumRhoVisionClient.parseScanResponse(200, ingJson, VisionScanMode.INGREDIENTS)
+        assertTrue(ingOutcome is VisionScanApiOutcome.IngredientsSuccess)
+        val okIng = ingOutcome as VisionScanApiOutcome.IngredientsSuccess
+        assertEquals(1, okIng.items.size)
+        assertEquals("Red Onion", okIng.items.first().name)
+        assertEquals(2, okIng.serverQuota?.freeRemaining)
+
+        val dishJson = """
+            {
+              "ok": true,
+              "mode": "dish",
+              "modelUsed": "gemini-3.1-flash-lite",
+              "result": {
+                "isFoodDish": true,
+                "dishName": "Dal Tadka",
+                "confidence": 95,
+                "cuisine": "Indian",
+                "summary": "Yellow lentil curry tempered with cumin and garlic.",
+                "keyIngredients": ["Lentils", "Onion", "Tomato", "Garlic", "Cumin"],
+                "estimatedCalories": 290,
+                "estimatedProteinGrams": 16,
+                "alternateNames": ["Dal Fry"]
+              }
+            }
+        """.trimIndent()
+
+        val dishOutcome = QuantumRhoVisionClient.parseScanResponse(200, dishJson, VisionScanMode.DISH)
+        assertTrue(dishOutcome is VisionScanApiOutcome.DishSuccess)
+        assertEquals("Dal Tadka", (dishOutcome as VisionScanApiOutcome.DishSuccess).dish.dishName)
+
+        val limitJson = """
+            { "ok": false, "error": "DAILY_LIMIT_REACHED", "message": "3 free scans used today." }
+        """.trimIndent()
+        val limitOutcome = QuantumRhoVisionClient.parseScanResponse(429, limitJson, VisionScanMode.INGREDIENTS)
+        assertTrue(limitOutcome is VisionScanApiOutcome.DailyLimitReached)
     }
 
     @Test
@@ -435,6 +471,13 @@ class ChefEnginesUnitTest {
         assertEquals(180, ImageSamplingMath.normalizeMlKitRotation(180))
         assertEquals(270, ImageSamplingMath.normalizeMlKitRotation(-90))
         assertEquals(0, ImageSamplingMath.normalizeMlKitRotation(360))
+
+        // Framing-box center crop math trims outer borders cleanly
+        val crop = ImageSamplingMath.computeCenterCropBounds(1000, 1000, 0.80f, 0.70f)
+        assertEquals(100, crop.left)
+        assertEquals(150, crop.top)
+        assertEquals(800, crop.width)
+        assertEquals(700, crop.height)
     }
 
     @Test

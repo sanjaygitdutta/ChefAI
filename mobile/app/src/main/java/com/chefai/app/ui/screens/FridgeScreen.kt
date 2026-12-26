@@ -112,7 +112,7 @@ fun FridgeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Your Offline Fridge",
+                                text = "Your Smart Fridge",
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = ChefPalette.GoldLight
                             )
@@ -128,7 +128,7 @@ fun FridgeScreen(
                                 .background(ChefPalette.RoastSurface)
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text("100% Offline", fontSize = 11.sp, color = ChefPalette.SageGreen, fontWeight = FontWeight.SemiBold)
+                            Text("On-Device", fontSize = 11.sp, color = ChefPalette.SageGreen, fontWeight = FontWeight.SemiBold)
                         }
                     }
 

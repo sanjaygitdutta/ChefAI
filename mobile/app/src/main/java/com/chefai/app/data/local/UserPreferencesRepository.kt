@@ -14,8 +14,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.chefai.app.data.model.ChefPersona
 import com.chefai.app.data.model.CookingSkill
 import com.chefai.app.data.model.UserPreferences
+import com.chefai.app.domain.vision.ScanQuotaState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.chefDataStore: DataStore<Preferences> by preferencesDataStore(name = "chef_ai_prefs")
 
@@ -36,6 +39,14 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_GROCERY_CHECK_DAY = longPreferencesKey("last_grocery_check_day")
         val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
         val DAILY_REMINDER_HOUR = intPreferencesKey("daily_reminder_hour")
+        val ANONYMOUS_DEVICE_ID = stringPreferencesKey("anonymous_device_id")
+        val AI_SCAN_EPOCH_DAY = longPreferencesKey("ai_scan_epoch_day")
+        val AI_FREE_SCANS_USED = intPreferencesKey("ai_free_scans_used")
+        val AI_BONUS_SCANS_REMAINING = intPreferencesKey("ai_bonus_scans_remaining")
+        val AI_AD_REWARDS_CLAIMED = intPreferencesKey("ai_ad_rewards_claimed")
+        val AI_QUOTA_TOKEN = stringPreferencesKey("ai_quota_token")
+        val IS_PRO_CACHED = booleanPreferencesKey("is_pro_cached")
+        val PRO_PURCHASE_TOKEN = stringPreferencesKey("pro_purchase_token")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.chefDataStore.data.map { prefs ->
@@ -58,8 +69,41 @@ class UserPreferencesRepository(private val context: Context) {
             dailyProteinGoal = prefs[Keys.DAILY_PROTEIN_GOAL] ?: 90,
             lastGroceryCheckEpochDay = prefs[Keys.LAST_GROCERY_CHECK_DAY] ?: 0L,
             dailyReminderEnabled = prefs[Keys.DAILY_REMINDER_ENABLED] ?: false,
-            dailyReminderHour = prefs[Keys.DAILY_REMINDER_HOUR] ?: 19
+            dailyReminderHour = prefs[Keys.DAILY_REMINDER_HOUR] ?: 19,
+            anonymousDeviceId = prefs[Keys.ANONYMOUS_DEVICE_ID] ?: "",
+            aiScanEpochDay = prefs[Keys.AI_SCAN_EPOCH_DAY] ?: 0L,
+            aiFreeScansUsed = prefs[Keys.AI_FREE_SCANS_USED] ?: 0,
+            aiBonusScansRemaining = prefs[Keys.AI_BONUS_SCANS_REMAINING] ?: 0,
+            aiAdRewardsClaimed = prefs[Keys.AI_AD_REWARDS_CLAIMED] ?: 0,
+            aiQuotaToken = prefs[Keys.AI_QUOTA_TOKEN] ?: "",
+            isProCached = prefs[Keys.IS_PRO_CACHED] ?: false,
+            proPurchaseTokenCached = prefs[Keys.PRO_PURCHASE_TOKEN] ?: ""
         )
+    }
+
+    suspend fun getOrCreateDeviceId(): String {
+        val current = context.chefDataStore.data.first()[Keys.ANONYMOUS_DEVICE_ID]
+        if (!current.isNullOrBlank()) return current
+        val generated = UUID.randomUUID().toString()
+        context.chefDataStore.edit { it[Keys.ANONYMOUS_DEVICE_ID] = generated }
+        return generated
+    }
+
+    suspend fun saveScanQuotaState(state: ScanQuotaState) {
+        context.chefDataStore.edit { prefs ->
+            prefs[Keys.AI_SCAN_EPOCH_DAY] = state.epochDay
+            prefs[Keys.AI_FREE_SCANS_USED] = state.usedFreeToday
+            prefs[Keys.AI_BONUS_SCANS_REMAINING] = state.bonusScansRemaining
+            prefs[Keys.AI_AD_REWARDS_CLAIMED] = state.adRewardsClaimedToday
+            prefs[Keys.AI_QUOTA_TOKEN] = state.signedQuotaToken
+        }
+    }
+
+    suspend fun saveProEntitlement(isPro: Boolean, purchaseToken: String) {
+        context.chefDataStore.edit { prefs ->
+            prefs[Keys.IS_PRO_CACHED] = isPro
+            prefs[Keys.PRO_PURCHASE_TOKEN] = if (isPro) purchaseToken else ""
+        }
     }
 
     suspend fun completeOnboarding(

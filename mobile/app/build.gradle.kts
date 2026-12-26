@@ -14,6 +14,24 @@ if (keystorePropsFile.exists()) {
     keystorePropsFile.inputStream().use { keystoreProps.load(it) }
 }
 
+val localProps = Properties()
+val localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.inputStream().use { localProps.load(it) }
+}
+
+fun resolveConfig(key: String, defaultValue: String): String =
+    (localProps.getProperty(key) ?: System.getenv(key) ?: defaultValue).trim()
+
+val visionProxyBaseUrl = resolveConfig(
+    "CHEF_AIKA_VISION_URL",
+    "https://chef-aika-vision-proxy.quantumrho.workers.dev"
+)
+val visionAppToken = resolveConfig("CHEF_AIKA_APP_TOKEN", "")
+// Official Google AdMob test IDs by default; replace with production QuantumRho IDs in local.properties / CI secrets
+val admobAppId = resolveConfig("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
+val admobRewardedAdUnitId = resolveConfig("ADMOB_REWARDED_ID", "ca-app-pub-3940256099942544/5224354917")
+
 val releaseStorePath = keystoreProps.getProperty("storeFile") ?: System.getenv("KEYSTORE_PATH")
 val releaseStorePassword = keystoreProps.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
 val releaseKeyAlias = keystoreProps.getProperty("keyAlias") ?: System.getenv("KEY_ALIAS")
@@ -32,13 +50,20 @@ android {
         applicationId = "com.chefai.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.1"
+        versionCode = 8
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        manifestPlaceholders["admobAppId"] = admobAppId
+        buildConfigField("String", "VISION_PROXY_BASE_URL", "\"$visionProxyBaseUrl\"")
+        buildConfigField("String", "VISION_APP_TOKEN", "\"$visionAppToken\"")
+        buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$admobRewardedAdUnitId\"")
+        buildConfigField("String", "PRO_MONTHLY_PRODUCT_ID", "\"chef_aika_pro_monthly\"")
+        buildConfigField("String", "PRO_YEARLY_PRODUCT_ID", "\"chef_aika_pro_yearly\"")
     }
 
     signingConfigs {
@@ -132,9 +157,11 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
 
-    implementation(libs.mlkit.image.labeling.custom)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.play.billing.ktx)
+    implementation(libs.play.services.ads)
+    implementation(libs.guava.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

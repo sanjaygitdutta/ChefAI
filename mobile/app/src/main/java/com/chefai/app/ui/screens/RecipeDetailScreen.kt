@@ -152,7 +152,7 @@ fun RecipeDetailScreen(
                                 recipe.ingredients.take(10).forEach { ing ->
                                     append("• ${ing.formatScaled(scale)}\n")
                                 }
-                                append("\nCooked 100% offline with Chef Aika by QuantumRho — Free on Google Play:\n")
+                                append("\nCooked with Chef Aika by QuantumRho — Free on Google Play:\n")
                                 append("https://play.google.com/store/apps/details?id=com.chefai.app")
                             }
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {

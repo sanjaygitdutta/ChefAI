@@ -10,8 +10,10 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Runtime permissions (minimal Play Store footprint — zero RECORD_AUDIO, zero cloud APIs) -->
+    <!-- Runtime permissions (minimal Play Store footprint — zero RECORD_AUDIO) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -42,6 +44,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ChefAI"
         tools:targetApi="35">
+
+        <!-- Google Mobile Ads (AdMob) App ID + official ANR-prevention background flags (free tier only) -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
+        <meta-data
+            android:name="com.google.android.gms.ads.flag.OPTIMIZE_INITIALIZATION"
+            android:value="true" />
+        <meta-data
+            android:name="com.google.android.gms.ads.flag.OPTIMIZE_AD_LOADING"
+            android:value="true" />
 
         <activity
             android:name=".MainActivity"

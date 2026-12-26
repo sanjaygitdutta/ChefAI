@@ -121,7 +121,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val app = application as ChefAiApplication
-        val factory = MainViewModel.Factory(app.repository, app.preferencesRepository)
+        val factory = MainViewModel.Factory(
+            repository = app.repository,
+            prefsRepository = app.preferencesRepository,
+            billingManager = app.billingManager,
+            rewardedAdManager = app.rewardedAdManager
+        )
 
         setContent {
             ChefAiTheme {
@@ -163,6 +168,10 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
     val maxMinutes by viewModel.maxMinutesFilter.collectAsState()
     val extraDietary by viewModel.extraDietaryFilters.collectAsState()
     val statusBanner by viewModel.statusBanner.collectAsState()
+    val currentEpochDay by viewModel.currentEpochDay.collectAsState()
+    val scanQuotaState by viewModel.scanQuotaState.collectAsState()
+    val billingState by viewModel.billingState.collectAsState()
+    val rewardedAdState by viewModel.rewardedAdState.collectAsState()
     val activeTimers by TimerHub.timers.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -250,7 +259,7 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                                     color = ChefPalette.GoldLight
                                 )
                                 Text(
-                                    text = "${preferences.persona.label} • 100% Offline",
+                                    text = "${preferences.persona.label} • ${if (scanQuotaState.isPro) "Chef Aika Pro" else "Offline Core + Vision AI"}",
                                     fontSize = 11.sp,
                                     color = ChefPalette.MutedSand
                                 )
@@ -441,14 +450,31 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         initialDishMode = false,
                         recipeCatalog = allRecipes,
                         userAllergies = preferences.allergies,
+                        todayEpochDay = currentEpochDay,
+                        scanQuotaState = scanQuotaState,
+                        billingState = billingState,
+                        rewardedAdState = rewardedAdState,
                         onBack = { navController.popBackStack() },
+                        onPrepareRewardedAd = viewModel::prepareRewardedAd,
+                        onRunCloudAiScan = { bytes, mode, detail ->
+                            viewModel.scanPhotoWithCloudAi(bytes, mode, detail)
+                        },
+                        onWatchRewardedAd = { act, onOk, onErr ->
+                            viewModel.showRewardedAdForBonusScans(act, onOk, onErr)
+                        },
+                        onSelectProPlan = { act, tier -> viewModel.launchProPurchase(act, tier) },
+                        onRestorePurchases = viewModel::restoreProPurchases,
+                        onClearBillingMessage = viewModel::clearBillingMessage,
                         onLookupBarcode = { code -> viewModel.lookupSavedBarcode(code) },
                         onRememberBarcode = { code, name -> viewModel.rememberBarcode(code, name) },
                         onConfirmIngredients = { picked ->
                             viewModel.addPantryItemsBulk(picked)
                             navController.popBackStack()
                         },
-                        onOpenRecipe = { recipeId -> navController.navigate(Routes.recipeDetail(recipeId)) }
+                        onOpenRecipe = { recipeId -> navController.navigate(Routes.recipeDetail(recipeId)) },
+                        onCraftDishRecipe = { dish, onCreated ->
+                            viewModel.craftRecipeFromVisionDish(dish, onCreated)
+                        }
                     )
                 }
 
@@ -457,21 +483,49 @@ private fun ChefAiRoot(viewModel: MainViewModel) {
                         initialDishMode = true,
                         recipeCatalog = allRecipes,
                         userAllergies = preferences.allergies,
+                        todayEpochDay = currentEpochDay,
+                        scanQuotaState = scanQuotaState,
+                        billingState = billingState,
+                        rewardedAdState = rewardedAdState,
                         onBack = { navController.popBackStack() },
+                        onPrepareRewardedAd = viewModel::prepareRewardedAd,
+                        onRunCloudAiScan = { bytes, mode, detail ->
+                            viewModel.scanPhotoWithCloudAi(bytes, mode, detail)
+                        },
+                        onWatchRewardedAd = { act, onOk, onErr ->
+                            viewModel.showRewardedAdForBonusScans(act, onOk, onErr)
+                        },
+                        onSelectProPlan = { act, tier -> viewModel.launchProPurchase(act, tier) },
+                        onRestorePurchases = viewModel::restoreProPurchases,
+                        onClearBillingMessage = viewModel::clearBillingMessage,
                         onLookupBarcode = { code -> viewModel.lookupSavedBarcode(code) },
                         onRememberBarcode = { code, name -> viewModel.rememberBarcode(code, name) },
                         onConfirmIngredients = { picked ->
                             viewModel.addPantryItemsBulk(picked)
                             navController.popBackStack()
                         },
-                        onOpenRecipe = { recipeId -> navController.navigate(Routes.recipeDetail(recipeId)) }
+                        onOpenRecipe = { recipeId -> navController.navigate(Routes.recipeDetail(recipeId)) },
+                        onCraftDishRecipe = { dish, onCreated ->
+                            viewModel.craftRecipeFromVisionDish(dish, onCreated)
+                        }
                     )
                 }
 
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
                         preferences = preferences,
+                        todayEpochDay = currentEpochDay,
+                        scanQuotaState = scanQuotaState,
+                        billingState = billingState,
+                        rewardedAdState = rewardedAdState,
                         onBack = { navController.popBackStack() },
+                        onPrepareRewardedAd = viewModel::prepareRewardedAd,
+                        onWatchRewardedAd = { act, onOk, onErr ->
+                            viewModel.showRewardedAdForBonusScans(act, onOk, onErr)
+                        },
+                        onSelectProPlan = { act, tier -> viewModel.launchProPurchase(act, tier) },
+                        onRestorePurchases = viewModel::restoreProPurchases,
+                        onClearBillingMessage = viewModel::clearBillingMessage,
                         onPersonaChange = viewModel::updatePersona,
                         onDietaryChange = viewModel::updateDietaryTags,
                         onAllergiesChange = viewModel::updateAllergies,

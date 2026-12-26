@@ -1,5 +1,6 @@
 package com.chefai.app.ui
 
+import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -15,15 +16,28 @@ import com.chefai.app.data.model.MatchedRecipe
 import com.chefai.app.data.model.RecipeDetail
 import com.chefai.app.data.model.StockStatus
 import com.chefai.app.data.model.UserPreferences
+import com.chefai.app.data.monetization.BillingUiState
+import com.chefai.app.data.monetization.ChefBillingManager
+import com.chefai.app.data.monetization.ProPlanTier
+import com.chefai.app.data.monetization.RewardedAdUiState
+import com.chefai.app.data.monetization.RewardedScanAdManager
 import com.chefai.app.data.repository.ChefRepository
 import com.chefai.app.domain.engine.DailyDietaryPlan
 import com.chefai.app.domain.engine.DailyKitchenPlanner
 import com.chefai.app.domain.engine.GroceryPulse
 import com.chefai.app.domain.engine.OfflineRecipeGeneratorEngine
 import com.chefai.app.domain.engine.RecipeMatcherEngine
+import com.chefai.app.domain.vision.QuantumRhoVisionClient
+import com.chefai.app.domain.vision.ScanQuotaPolicy
+import com.chefai.app.domain.vision.ScanQuotaState
+import com.chefai.app.domain.vision.VisionDetailLevel
+import com.chefai.app.domain.vision.VisionDishResult
+import com.chefai.app.domain.vision.VisionScanApiOutcome
+import com.chefai.app.domain.vision.VisionScanMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,13 +50,19 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class MainViewModel(
     private val repository: ChefRepository,
-    private val prefsRepository: UserPreferencesRepository
+    private val prefsRepository: UserPreferencesRepository,
+    private val billingManager: ChefBillingManager,
+    private val rewardedAdManager: RewardedScanAdManager
 ) : ViewModel() {
+
+    val billingState: StateFlow<BillingUiState> = billingManager.uiState
+    val rewardedAdState: StateFlow<RewardedAdUiState> = rewardedAdManager.uiState
 
     val preferencesState: StateFlow<UserPreferences?> = prefsRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -66,10 +86,184 @@ class MainViewModel(
     private val _currentEpochDay = MutableStateFlow(LocalDate.now().toEpochDay())
     val currentEpochDay: StateFlow<Long> = _currentEpochDay.asStateFlow()
 
+    val scanQuotaState: StateFlow<ScanQuotaState> = combine(
+        preferences,
+        billingState,
+        _currentEpochDay
+    ) { prefs, billing, today ->
+        val isPro = billing.isProActive || prefs.isProCached
+        ScanQuotaState(
+            epochDay = prefs.aiScanEpochDay,
+            usedFreeToday = prefs.aiFreeScansUsed,
+            bonusScansRemaining = prefs.aiBonusScansRemaining,
+            adRewardsClaimedToday = prefs.aiAdRewardsClaimed,
+            isPro = isPro,
+            signedQuotaToken = prefs.aiQuotaToken
+        ).normalizedForDay(today)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScanQuotaState())
+
     fun refreshCurrentDay() {
         val now = LocalDate.now().toEpochDay()
         if (_currentEpochDay.value != now) {
             _currentEpochDay.value = now
+        }
+        billingManager.refreshPurchases(silent = true)
+    }
+
+    fun prepareRewardedAd() {
+        val isPro = billingState.value.isProActive || preferences.value.isProCached
+        rewardedAdManager.ensureInitializedAndPreload(isPro = isPro)
+    }
+
+    fun showRewardedAdForBonusScans(
+        activity: Activity,
+        onUnlocked: () -> Unit,
+        onUnavailable: (String) -> Unit
+    ) {
+        val today = LocalDate.now().toEpochDay()
+        val currentQuota = scanQuotaState.value.normalizedForDay(today)
+        if (!currentQuota.canWatchRewardedAd(today)) {
+            onUnavailable("Daily ad bonus cap (${ScanQuotaPolicy.MAX_AD_REWARDS_PER_DAY}/day) reached — upgrade to Chef Aika Pro for unlimited AI scans.")
+            return
+        }
+        rewardedAdManager.showRewardedAd(
+            activity = activity,
+            onRewardEarned = {
+                viewModelScope.launch {
+                    val granted = currentQuota.grantRewardedAdBonus(today)
+                    prefsRepository.saveScanQuotaState(granted)
+
+                    val deviceId = prefsRepository.getOrCreateDeviceId()
+                    val serverQuota = QuantumRhoVisionClient.claimRewardedAdBonusOnServer(
+                        deviceId = deviceId,
+                        quotaToken = currentQuota.signedQuotaToken
+                    )
+                    if (serverQuota != null) {
+                        val synced = granted.syncFromServer(
+                            todayEpochDay = today,
+                            freeRemainingFromServer = serverQuota.freeRemaining,
+                            bonusRemainingFromServer = serverQuota.bonusRemaining,
+                            adRewardsClaimedFromServer = serverQuota.adRewardsClaimedToday,
+                            newSignedToken = serverQuota.quotaToken
+                        )
+                        prefsRepository.saveScanQuotaState(synced)
+                    }
+                    _statusBanner.value = "Unlocked +${ScanQuotaPolicy.REWARDED_AD_BONUS} bonus AI scans!"
+                    onUnlocked()
+                }
+            },
+            onUnavailable = onUnavailable
+        )
+    }
+
+    fun launchProPurchase(activity: Activity, tier: ProPlanTier) {
+        billingManager.launchSubscriptionFlow(activity, tier)
+    }
+
+    fun restoreProPurchases() {
+        billingManager.refreshPurchases(silent = false)
+    }
+
+    fun clearBillingMessage() {
+        billingManager.clearStatusMessage()
+    }
+
+    suspend fun scanPhotoWithCloudAi(
+        jpegBytes: ByteArray,
+        mode: VisionScanMode,
+        detail: VisionDetailLevel
+    ): VisionScanApiOutcome {
+        val today = LocalDate.now().toEpochDay()
+        val prefs = preferences.value
+        val billing = billingState.value
+        val isPro = billing.isProActive || prefs.isProCached
+        val purchaseToken = billing.activePurchaseToken.ifBlank { prefs.proPurchaseTokenCached }
+        val currentQuota = scanQuotaState.value.normalizedForDay(today).copy(isPro = isPro)
+
+        if (!currentQuota.canRunAiScan(today)) {
+            return VisionScanApiOutcome.DailyLimitReached(
+                message = "You used all ${ScanQuotaPolicy.DAILY_FREE_LIMIT} free AI scans today. Watch a short ad for +${ScanQuotaPolicy.REWARDED_AD_BONUS} scans or upgrade to Chef Aika Pro.",
+                serverQuota = null
+            )
+        }
+
+        val deviceId = prefsRepository.getOrCreateDeviceId()
+        val outcome = QuantumRhoVisionClient.scanPhoto(
+            jpegBytes = jpegBytes,
+            mode = mode,
+            detail = detail,
+            deviceId = deviceId,
+            isPro = isPro,
+            proPurchaseToken = purchaseToken,
+            quotaToken = currentQuota.signedQuotaToken
+        )
+
+        when (outcome) {
+            is VisionScanApiOutcome.IngredientsSuccess -> {
+                val updated = if (outcome.serverQuota != null) {
+                    currentQuota.syncFromServer(
+                        todayEpochDay = today,
+                        freeRemainingFromServer = outcome.serverQuota.freeRemaining,
+                        bonusRemainingFromServer = outcome.serverQuota.bonusRemaining,
+                        adRewardsClaimedFromServer = outcome.serverQuota.adRewardsClaimedToday,
+                        newSignedToken = outcome.serverQuota.quotaToken
+                    )
+                } else {
+                    currentQuota.consumeOneScan(today)
+                }
+                withContext(NonCancellable) { prefsRepository.saveScanQuotaState(updated) }
+            }
+            is VisionScanApiOutcome.DishSuccess -> {
+                val updated = if (outcome.serverQuota != null) {
+                    currentQuota.syncFromServer(
+                        todayEpochDay = today,
+                        freeRemainingFromServer = outcome.serverQuota.freeRemaining,
+                        bonusRemainingFromServer = outcome.serverQuota.bonusRemaining,
+                        adRewardsClaimedFromServer = outcome.serverQuota.adRewardsClaimedToday,
+                        newSignedToken = outcome.serverQuota.quotaToken
+                    )
+                } else {
+                    currentQuota.consumeOneScan(today)
+                }
+                withContext(NonCancellable) { prefsRepository.saveScanQuotaState(updated) }
+            }
+            is VisionScanApiOutcome.DailyLimitReached -> {
+                val sq = outcome.serverQuota
+                if (sq != null) {
+                    val synced = currentQuota.syncFromServer(
+                        todayEpochDay = today,
+                        freeRemainingFromServer = sq.freeRemaining,
+                        bonusRemainingFromServer = sq.bonusRemaining,
+                        adRewardsClaimedFromServer = sq.adRewardsClaimedToday,
+                        newSignedToken = sq.quotaToken
+                    )
+                    withContext(NonCancellable) { prefsRepository.saveScanQuotaState(synced) }
+                }
+            }
+            else -> Unit
+        }
+        return outcome
+    }
+
+    fun craftRecipeFromVisionDish(dish: VisionDishResult, onCreated: (String) -> Unit) {
+        val ingredients = dish.keyIngredients.filter { it.isNotBlank() }.ifEmpty { listOf("Onion", "Tomato", "Garlic") }
+        viewModelScope.launch {
+            val prefs = preferences.value
+            val generated = OfflineRecipeGeneratorEngine.generateFromIngredients(
+                ingredients = ingredients,
+                servings = prefs.defaultServings,
+                dietaryTags = prefs.dietaryTags,
+                persona = prefs.persona
+            ).copy(
+                name = dish.dishName.ifBlank { "Chef Aika Dish" },
+                description = dish.summary.ifBlank { "Step-by-step recipe generated from your scanned dish." },
+                cuisine = dish.cuisine.ifBlank { "Home Kitchen" },
+                caloriesPerServing = if (dish.estimatedCalories in 60..2000) dish.estimatedCalories else 380,
+                proteinGrams = if (dish.estimatedProteinGrams in 2..120) dish.estimatedProteinGrams else 18
+            )
+            repository.saveCustomRecipe(generated)
+            _statusBanner.value = "Saved recipe for ${generated.name}"
+            onCreated(generated.id)
         }
     }
 
@@ -483,11 +677,13 @@ class MainViewModel(
 
     class Factory(
         private val repository: ChefRepository,
-        private val prefsRepository: UserPreferencesRepository
+        private val prefsRepository: UserPreferencesRepository,
+        private val billingManager: ChefBillingManager,
+        private val rewardedAdManager: RewardedScanAdManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repository, prefsRepository) as T
+            return MainViewModel(repository, prefsRepository, billingManager, rewardedAdManager) as T
         }
     }
 }

@@ -186,9 +186,9 @@ fun HomeDashboardScreen(
         list
     }
 
-    val activeDietSubtitle = remember(dailyDietaryPlan.activeDietLabels, preferences.persona) {
+    val activeDietSubtitle = remember(dailyDietaryPlan.activeDietLabels, preferences.isProCached) {
         val diet = dailyDietaryPlan.activeDietLabels.take(2).joinToString(" • ").uppercase()
-        "$diet • 100% OFFLINE"
+        if (preferences.isProCached) "$diet • CHEF AIKA PRO" else "$diet • SMART KITCHEN"
     }
 
     LazyColumn(

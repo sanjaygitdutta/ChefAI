@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
+import java.io.ByteArrayOutputStream
 
 /**
  * Pure-Kotlin sampling & rotation math kept cleanly testable on the JVM.
@@ -41,6 +43,26 @@ object ImageSamplingMath {
             mod in 225..314 -> 270
             else -> 0
         }
+    }
+
+    data class CropBounds(val left: Int, val top: Int, val width: Int, val height: Int)
+
+    /**
+     * Computes a safe centered framing-box crop rectangle so distracting table/mat borders are
+     * trimmed before sending a live camera capture to Vision AI.
+     */
+    fun computeCenterCropBounds(
+        srcWidth: Int,
+        srcHeight: Int,
+        widthFraction: Float = 0.84f,
+        heightFraction: Float = 0.78f
+    ): CropBounds {
+        if (srcWidth <= 0 || srcHeight <= 0) return CropBounds(0, 0, 0, 0)
+        val w = (srcWidth * widthFraction.coerceIn(0.3f, 1f)).toInt().coerceIn(1, srcWidth)
+        val h = (srcHeight * heightFraction.coerceIn(0.3f, 1f)).toInt().coerceIn(1, srcHeight)
+        val left = ((srcWidth - w) / 2).coerceIn(0, srcWidth - w)
+        val top = ((srcHeight - h) / 2).coerceIn(0, srcHeight - h)
+        return CropBounds(left = left, top = top, width = w, height = h)
     }
 }
 
@@ -176,5 +198,64 @@ object ImageMemoryHelper {
             bitmap = bitmap,
             rotationDegrees = ImageSamplingMath.normalizeMlKitRotation(rotationDegrees)
         )
+    }.getOrNull()
+
+    /**
+     * Prepares a compact upright JPEG (<= 768px, ~45-85 KB) for QuantumRho's Gemini 3.1 Flash-Lite proxy.
+     * Optionally crops to the camera center framing box, recycles all intermediate bitmaps immediately,
+     * and leaves [decoded] intact (caller still owns recycling [decoded]).
+     */
+    fun encodeForVisionAi(
+        decoded: DecodedScanBitmap,
+        cropToCenterBox: Boolean,
+        maxDimension: Int = 768,
+        jpegQuality: Int = 82
+    ): ByteArray? = runCatching {
+        val src = decoded.bitmap
+        if (src.isRecycled || src.width <= 0 || src.height <= 0) return@runCatching null
+
+        var upright: Bitmap = src
+        var ownedUpright = false
+        if (decoded.rotationDegrees != 0) {
+            val matrix = Matrix().apply { postRotate(decoded.rotationDegrees.toFloat()) }
+            upright = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+            ownedUpright = upright !== src
+        }
+
+        var cropped: Bitmap = upright
+        var ownedCropped = false
+        try {
+            if (cropToCenterBox) {
+                val rect = ImageSamplingMath.computeCenterCropBounds(upright.width, upright.height)
+                if (rect.width > 0 && rect.height > 0 &&
+                    (rect.width < upright.width || rect.height < upright.height)
+                ) {
+                    cropped = Bitmap.createBitmap(upright, rect.left, rect.top, rect.width, rect.height)
+                    ownedCropped = cropped !== upright
+                }
+            }
+
+            var finalBmp: Bitmap = cropped
+            var ownedFinal = false
+            try {
+                val maxSide = maxOf(cropped.width, cropped.height)
+                if (maxSide > maxDimension && maxSide > 0) {
+                    val scale = maxDimension.toFloat() / maxSide.toFloat()
+                    val newW = (cropped.width * scale).toInt().coerceAtLeast(1)
+                    val newH = (cropped.height * scale).toInt().coerceAtLeast(1)
+                    finalBmp = Bitmap.createScaledBitmap(cropped, newW, newH, true)
+                    ownedFinal = finalBmp !== cropped
+                }
+
+                val out = ByteArrayOutputStream(64 * 1024)
+                val ok = finalBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(50, 95), out)
+                if (ok) out.toByteArray() else null
+            } finally {
+                if (ownedFinal && !finalBmp.isRecycled) finalBmp.recycle()
+            }
+        } finally {
+            if (ownedCropped && !cropped.isRecycled) cropped.recycle()
+            if (ownedUpright && !upright.isRecycled) upright.recycle()
+        }
     }.getOrNull()
 }

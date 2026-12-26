@@ -6,7 +6,7 @@
 **Support Email:** contact@quantumrho.com  
 **Privacy Policy URL:** https://www.quantumrho.com/chef-aika/privacy-policy *(or GitHub Pages: `https://sanjaygitdutta.github.io/ChefAI/privacy-policy.html`)*  
 **Category:** `Food & Drink`  
-**Price:** Free (Zero ads, zero subscriptions, zero login)
+**Price:** Free (3 free AI scans/day + optional Rewarded Ad bonus + optional Chef Aika Pro subscription; zero login)
 
 ---
 
@@ -24,13 +24,13 @@
 - **App Title (28 / 30 chars):**  
   `Chef Aika: Fridge Recipes AI`
 - **Short Description (79 / 80 chars):**  
-  `Offline AI recipes by ingredients, dish scanner, pantry stock & daily meal plan`
+  `AI fridge & dish scanner, 412 offline recipes, live pantry stock & diet planner`
 
 ### Full Description (Copy-Paste into Play Console)
 ```text
-Turn what is already in your fridge into delicious home-cooked meals — 100% offline, private, and free of subscriptions.
+Turn what is already in your fridge into delicious home-cooked meals — snap your groceries or cooked dishes with AI, and cook 412 recipes completely offline with no login required.
 
-Built by QuantumRho (quantumrho.com), Chef Aika is a smart offline cooking assistant, fridge inventory tracker, AI dish scanner, and daily meal planner designed to help you cook faster, waste less food, and hit your nutrition goals without cloud accounts or paid API walls.
+Built by QuantumRho (quantumrho.com), Chef Aika is a smart cooking assistant, AI fridge & dish scanner, live pantry tracker, and daily meal planner designed to help you cook faster, waste less food, and hit your nutrition goals.
 
 🍳 RECIPES BY INGREDIENTS YOU ALREADY HAVE
 Enter or scan the groceries in your kitchen and Chef Aika instantly ranks 412 curated global & Indian recipes by exact pantry match — prioritizing expiring ingredients first so nothing goes to waste.
@@ -38,12 +38,11 @@ Enter or scan the groceries in your kitchen and Chef Aika instantly ranks 412 cu
 • Smart ingredient scaling (1x, 2x, 4x, 6x servings) & instant offline ingredient substitutions
 • Strict Allergy Guard: permanently hides recipes with Peanut, Dairy, Gluten, Egg, Soy, Fish, or Shellfish
 
-📸 OFFLINE FOOD AI, LABEL OCR & BARCODE SCANNER
-All computer vision runs strictly on your phone — zero photos ever leave your device.
-• Label & Receipt OCR: point at grocery cartons, spice packets, jars, or receipts for fast detection
-• Exact Fresh Produce AI: recognizes fresh produce without guessing blindly
-• 2,024-Dish Food AI Scanner: snap a plated meal or restaurant menu to discover its name, calories, ingredients, and step-by-step recipe
-• Personal Barcode Memory: name a barcode once and recognize it instantly forever offline
+📸 AI FRIDGE SCANNER, DISH AI & UNLIMITED OFFLINE OCR
+• AI Fridge & Produce Scanner: snap fresh vegetables, spices, eggs, or a whole open fridge shelf to detect multiple ingredients at once
+• AI Dish Recognition: snap any home-cooked Indian or international meal to see its dish name, calories, key ingredients, matching recipes, or generate a step-by-step recipe
+• Fair Free Tier: 3 free AI Vision scans every day, optional short rewarded ad for +3 bonus scans, or upgrade to Chef Aika Pro for unlimited ad-free scans
+• Always-Free Unlimited Offline Scanners: scan grocery receipts, packaged food labels (ML Kit OCR), and barcodes (Personal Barcode Memory) 100% offline with zero limits
 
 📦 LIVE GROCERY STATUS & 1-CLICK POST-COOK CHECK-IN
 Never lose track of what is in your kitchen again.
@@ -63,8 +62,8 @@ Cook without touching your screen with messy hands.
 • Background kitchen countdown timers that keep ticking even when your screen is locked
 • Instant ingredient swap advisor and screen-awake kitchen display
 
-🔒 100% OFFLINE & ZERO-TRUST PRIVACY
-Chef Aika declares zero INTERNET permission, requires no login, shows zero ads, and stores your pantry, recipes, barcodes, and meal logs strictly on your Android device.
+🔒 PRIVACY-FIRST ARCHITECTURE
+No login or account required. Your pantry, 412 recipes, barcodes, and daily meal logs stay strictly on your device. Photos submitted to AI Fridge or Dish AI are sent over encrypted HTTPS solely for instant recognition and are discarded immediately — never stored.
 
 Website: https://www.quantumrho.com/
 Support: contact@quantumrho.com
@@ -92,14 +91,14 @@ Adding localized listings in Google Play Console ranks **Chef Aika** natively in
 
 ## 4. High-Converting Play Store Screenshot Plan (Upload 6–8 Phone Screenshots)
 
-Capture real phone screenshots from `ChefAika-v1.4.0.apk` in `1080 × 2400` and frame them with short 3–5 word gold captions on top:
+Capture real phone screenshots from `ChefAika-v1.5.0.apk` in `1080 × 2400` and frame them with short 3–5 word gold captions on top:
 
 1. **Screenshot 1 (Hero Hook):** Home Dashboard showing real studio food photos (`Today's Picks For You`) — Caption: **`Cook What's In Your Fridge`**
-2. **Screenshot 2 (Food AI Scanner):** Dish AI Scanner with viewfinder frame & Top-3 recognized dishes — Caption: **`Snap Any Dish Offline (2,000+ AI)`**
+2. **Screenshot 2 (AI Fridge & Dish Scanner):** Vision AI Scanner identifying fresh groceries / plated meals — Caption: **`Snap Your Fridge or Any Dish`**
 3. **Screenshot 3 (Live Grocery Pulse):** Live Kitchen & Nutrition card + 1-Click Post-Cook Check-In dialog — Caption: **`1-Tap Live Fridge & Shopping List`**
-4. **Screenshot 4 (Recipe Detail):** Recipe Detail with studio cuisine banner, macro tiles, & instant substitution sheet — Caption: **`412 Recipes, Macros & Smart Swaps`**
+4. **Screenshot 4 (Recipe Detail):** Recipe Detail with studio cuisine banner, macro tiles, & instant substitution sheet — Caption: **`412 Offline Recipes & Smart Swaps`**
 5. **Screenshot 5 (Cook-Along Mode):** Hands-Free Cook-Along with active background multi-timer & Chef Aika persona — Caption: **`Hands-Free Voice & Multi-Timers`**
-6. **Screenshot 6 (Privacy & Diet Shield):** Allergy Blocklist + Dietary Tags + Zero-Internet privacy card — Caption: **`100% Offline • Zero Ads • Zero Login`**
+6. **Screenshot 6 (Privacy & Diet Shield):** Allergy Blocklist + Dietary Tags + Privacy card — Caption: **`No Login • Strict Allergy Shield`**
 
 ---
 

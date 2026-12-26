@@ -89,32 +89,60 @@
 </head>
 <body>
   <main class="container">
-    <span class="badge">100% OFFLINE • ZERO DATA COLLECTION</span>
+    <span class="badge">OFFLINE-FIRST CORE • EPHEMERAL AI VISION</span>
     <h1>Chef Aika — Privacy Policy</h1>
     <p class="meta">Package ID: <code>com.chefai.app</code> &bull; Developer: <strong>QuantumRho</strong> (a unit of Gita Enterprise) &bull; Effective Date: December 2026</p>
 
     <section class="card">
-      <h2>1. Summary: Your Kitchen Data Never Leaves Your Phone</h2>
+      <h2>1. Summary: Privacy-First Hybrid Architecture</h2>
       <p>
-        <strong>Chef Aika</strong> is built as a 100% offline, on-device Android application.
-        The app makes <strong>zero cloud API calls</strong>, works fully in Airplane Mode,
-        does <strong>not</strong> require user accounts or login, and does <strong>not</strong>
-        collect, transmit, sell, or share any personal data, photos, recipes, or pantry items with us
-        or any third party.
+        <strong>Chef Aika</strong> stores your pantry inventory, 412 recipes, daily meal logs, shopping list,
+        saved barcodes, and dietary preferences strictly <strong>on your device</strong> with no user account or login required.
+        Offline Label/Receipt OCR, Barcode Memory, Cook-Along Voice, and Kitchen Timers work in Airplane Mode.
+        Only when you explicitly tap <strong>AI Fridge</strong> or <strong>Dish AI</strong> is a compressed image sent over HTTPS
+        to QuantumRho's Vision AI proxy for instant food recognition and discarded immediately after processing.
       </p>
     </section>
 
     <section class="card">
-      <h2>2. Camera, Photos &amp; On-Device Scanning</h2>
+      <h2>2. Camera, Photos, Offline OCR &amp; AI Vision</h2>
       <ul>
-        <li><strong>Camera Permission (<code>CAMERA</code>):</strong> Used strictly to capture live frames of groceries, food packages, plated meals, and barcodes when you open the Scanner.</li>
-        <li><strong>Gallery Photo Picker:</strong> When you choose a photo or grocery receipt from your gallery, only that selected image is read locally in memory.</li>
-        <li><strong>On-Device Processing:</strong> Package label OCR, barcode scanning, fresh produce recognition, and 2,024-class dish recognition run entirely on your phone using bundled Google ML Kit and TensorFlow Lite models. Images are discarded immediately after scanning and are never uploaded.</li>
+        <li><strong>Camera Permission (<code>CAMERA</code>):</strong> Used strictly to capture live frames of groceries, food packages, receipts, plated meals, and barcodes when you open the Scanner.</li>
+        <li><strong>Gallery Photo Picker:</strong> Only the specific image you pick is read in memory.</li>
+        <li><strong>Offline Receipt OCR &amp; Barcode Scanning:</strong> Processed 100% on your device using Google ML Kit; these photos are never uploaded.</li>
+        <li><strong>AI Fridge &amp; Dish AI Scans (Cloud Vision):</strong> When you trigger an AI Photo scan, a downsampled JPEG (no EXIF location metadata) is transmitted over HTTPS to QuantumRho's proxy (hosted on Cloudflare Workers) and processed via Google's Gemini API solely to return visible food names and dish metadata. <strong>QuantumRho does not store, archive, sell, or train models on your photos.</strong></li>
+        <li><strong>Anonymous Daily Quota ID:</strong> A random app-generated UUID is sent in request headers solely to enforce the free 3-scans/day quota and prevent abuse. It is not linked to your name, email, or phone number.</li>
       </ul>
     </section>
 
     <section class="card">
-      <h2>3. Voice Commands &amp; Spoken Cooking Steps</h2>
+      <h2>3. Optional Rewarded Ads &amp; Chef Aika Pro Subscriptions</h2>
+      <ul>
+        <li><strong>Optional Rewarded Ads (Free Tier Only):</strong> Free users receive 3 AI Vision scans daily and may optionally choose to watch a rewarded video ad via <strong>Google AdMob</strong> to unlock +3 bonus scans. Google AdMob may process device/advertising identifiers (including Android Advertising ID) in accordance with Google's Privacy Policy. Pro subscribers see zero ads and never initialize the AdMob SDK.</li>
+        <li><strong>Subscriptions (Google Play Billing):</strong> Chef Aika Pro Monthly and Yearly subscriptions are billed, auto-renewed, managed, and restored exclusively through <strong>Google Play Billing</strong>. Subscriptions automatically renew unless cancelled at least 24 hours before the end of the current period via <em>Google Play &rarr; Payments &amp; subscriptions</em>. QuantumRho never receives or stores your payment card or bank details.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>4. Google Play Data Safety Summary</h2>
+      <ul>
+        <li><strong>Photos &amp; Videos:</strong> Sent ephemerally over HTTPS <em>only</em> when you trigger AI Fridge or Dish AI; processed solely for food recognition and discarded immediately (never stored or shared for ads).</li>
+        <li><strong>Device or Other IDs:</strong> Random anonymous app install UUID (for daily 3-scan quota enforcement) and Google Advertising ID via AdMob (free tier optional rewarded ads only).</li>
+        <li><strong>Purchase History:</strong> Subscription entitlement status verified via Google Play Billing to unlock Chef Aika Pro.</li>
+        <li><strong>Personal Info (Name, Email, Phone, Precise Location):</strong> <strong>Not collected.</strong> No user account or sign-in is required.</li>
+        <li><strong>Encryption in Transit:</strong> All network requests use HTTPS/TLS encryption.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>5. Children's Privacy</h2>
+      <p>
+        Chef Aika is intended for general cooking audiences aged 13 and older and does not knowingly collect personal information from children under 13.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>6. Voice Commands &amp; Spoken Cooking Steps</h2>
       <ul>
         <li>When you tap <em>Speak Command</em> in Cook-Along Mode, Chef Aika delegates voice capture to your Android device's built-in system speech recognizer with offline preference enabled.</li>
         <li>Spoken recipe steps use your device's built-in Android Text-to-Speech engine. Chef Aika does not record, store, or transmit voice audio.</li>
@@ -122,7 +150,7 @@
     </section>
 
     <section class="card">
-      <h2>4. Local Data Storage &amp; Deletion</h2>
+      <h2>7. Local Data Storage &amp; Deletion</h2>
       <p>
         Your fridge inventory, expiry dates, favorite recipes, custom recipes, daily meal &amp; calorie logs,
         shopping list, saved product barcodes, and dietary/allergy preferences are stored exclusively in local Android
@@ -135,7 +163,7 @@
     </section>
 
     <section class="card">
-      <h2>5. Notifications, Kitchen Timers &amp; Optional Daily Reminders</h2>
+      <h2>8. Notifications, Kitchen Timers &amp; Optional Daily Reminders</h2>
       <p>
         Notification permission (<code>POST_NOTIFICATIONS</code>), a foreground timer service, and optional
         local Android WorkManager schedules are used solely to display active cooking countdowns and
@@ -145,7 +173,7 @@
     </section>
 
     <section class="card">
-      <h2>6. Food Safety &amp; Allergen Disclaimer</h2>
+      <h2>9. Food Safety &amp; Allergen Disclaimer</h2>
       <p>
         Recipes, nutritional estimates, ingredient detections, and substitution ideas are provided for
         convenience and culinary guidance only. Always read physical product labels carefully for severe
@@ -154,7 +182,7 @@
     </section>
 
     <section class="card">
-      <h2>7. Developer &amp; Contact Information</h2>
+      <h2>10. Developer &amp; Contact Information</h2>
       <p>
         <strong>Chef Aika</strong> is developed and published by <strong>QuantumRho</strong> (a unit of Gita Enterprise).
       </p>
@@ -165,7 +193,7 @@
       </ul>
     </section>
 
-    <footer>&copy; 2026 QuantumRho &bull; Chef Aika (<code>com.chefai.app</code>). Offline-first &amp; zero-trust privacy.</footer>
+    <footer>&copy; 2026 QuantumRho &bull; Chef Aika (<code>com.chefai.app</code>). Offline-first kitchen privacy.</footer>
   </main>
 </body>
 </html>

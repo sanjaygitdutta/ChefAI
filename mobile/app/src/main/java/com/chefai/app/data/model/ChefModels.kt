@@ -195,7 +195,15 @@ data class UserPreferences(
     val dailyProteinGoal: Int = 90,
     val lastGroceryCheckEpochDay: Long = 0L,
     val dailyReminderEnabled: Boolean = false,
-    val dailyReminderHour: Int = 19
+    val dailyReminderHour: Int = 19,
+    val anonymousDeviceId: String = "",
+    val aiScanEpochDay: Long = 0L,
+    val aiFreeScansUsed: Int = 0,
+    val aiBonusScansRemaining: Int = 0,
+    val aiAdRewardsClaimed: Int = 0,
+    val aiQuotaToken: String = "",
+    val isProCached: Boolean = false,
+    val proPurchaseTokenCached: String = ""
 )
 
 data class DailyNutritionSummary(

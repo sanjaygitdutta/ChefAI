@@ -1,0 +1,29 @@
+name = "chef-aika-vision-proxy"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Swap this 1 line and run `npx wrangler deploy` whenever a newer/cheaper model launches.
+# Zero Android APK update required!
+GEMINI_MODEL = "gemini-3.1-flash-lite"
+DAILY_FREE_LIMIT = "3"
+REWARDED_AD_BONUS = "3"
+MAX_AD_REWARDS_PER_DAY = "4"
+PRO_DAILY_SAFETY_CAP = "150"
+IP_HOURLY_LIMIT = "15"
+IP_DAILY_LIMIT = "40"
+GLOBAL_DAILY_CAP = "2000"
+ALLOWED_PACKAGE = "com.chefai.app"
+
+# Optional persistent KV store for strict cross-region daily quota tracking at scale:
+# 1. Run: npx wrangler kv namespace create QUOTA_KV
+# 2. Uncomment below and paste your KV namespace id:
+# [[kv_namespaces]]
+# binding = "QUOTA_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# Required secret (NEVER commit API keys to git):
+#   npx wrangler secret put GEMINI_API_KEY
+# Optional secret (recommended for production):
+#   npx wrangler secret put QUOTA_SIGNING_SECRET
+#   npx wrangler secret put APP_SHARED_TOKEN

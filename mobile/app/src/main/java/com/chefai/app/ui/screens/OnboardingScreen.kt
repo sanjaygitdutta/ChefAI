@@ -270,7 +270,7 @@ fun OnboardingScreen(
             ) {
                 if (step == 2) {
                     Text(
-                        text = "Runs 100% on-device. Always double-check severe allergens & safe internal food temperatures.",
+                        text = "Pantry & recipes stay on your device. Always double-check severe allergens & safe internal food temperatures.",
                         fontSize = 11.sp,
                         color = ChefPalette.SoftSand,
                         textAlign = TextAlign.Center,
@@ -349,15 +349,15 @@ private fun WelcomeHeroStep() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                WelcomeTrustPill("100% Offline", ChefPalette.SageGreen)
-                WelcomeTrustPill("412 Recipes", ChefPalette.GoldLight)
-                WelcomeTrustPill("2,000+ Dish AI", ChefPalette.Amber)
+                WelcomeTrustPill("AI Fridge Scan", ChefPalette.SageGreen)
+                WelcomeTrustPill("412 Offline Recipes", ChefPalette.GoldLight)
+                WelcomeTrustPill("3 Free AI/Day", ChefPalette.Amber)
             }
 
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Scan labels or plated dishes on-device, track live fridge stock with 1 tap, and cook hands-free — zero subscriptions.",
+                text = "Snap raw groceries, open fridges, or cooked dishes with Vision AI — plus 412 offline recipes, live fridge stock & hands-free voice.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = ChefPalette.MutedSand,
                 textAlign = TextAlign.Center
@@ -369,8 +369,8 @@ private fun WelcomeHeroStep() {
                 WelcomeFeatureTile(
                     icon = Icons.Rounded.CameraAlt,
                     accent = ChefPalette.Gold,
-                    title = "Label, Produce & 2,000-Dish AI",
-                    subtitle = "Runs privately on your phone — no photos ever leave your device."
+                    title = "AI Fridge, Dish & Offline Receipt OCR",
+                    subtitle = "3 free Vision AI scans daily (photos discarded immediately) + unlimited offline OCR & Barcodes."
                 )
                 WelcomeFeatureTile(
                     icon = Icons.Rounded.GraphicEq,

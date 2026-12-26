@@ -1,5 +1,8 @@
 package com.chefai.app.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -20,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -34,7 +39,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,8 +54,15 @@ import com.chefai.app.data.model.ChefPersona
 import com.chefai.app.data.model.DietaryTag
 import com.chefai.app.data.model.KitchenAppliance
 import com.chefai.app.data.model.UserPreferences
+import com.chefai.app.data.monetization.BillingUiState
+import com.chefai.app.data.monetization.ProPlanTier
+import com.chefai.app.data.monetization.RewardedAdUiState
 import com.chefai.app.domain.engine.DeviceHardwareInspector
+import com.chefai.app.domain.vision.ScanQuotaPolicy
+import com.chefai.app.domain.vision.ScanQuotaState
+import com.chefai.app.ui.components.ChefAikaProDialog
 import com.chefai.app.ui.theme.ChefPalette
+import java.time.LocalDate
 
 private val ALLERGY_OPTIONS = listOf("peanut", "dairy", "gluten", "egg", "soy", "fish", "shellfish")
 
@@ -55,7 +70,16 @@ private val ALLERGY_OPTIONS = listOf("peanut", "dairy", "gluten", "egg", "soy", 
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
+    todayEpochDay: Long = LocalDate.now().toEpochDay(),
+    scanQuotaState: ScanQuotaState = ScanQuotaState(),
+    billingState: BillingUiState = BillingUiState(),
+    rewardedAdState: RewardedAdUiState = RewardedAdUiState(),
     onBack: () -> Unit,
+    onPrepareRewardedAd: () -> Unit = {},
+    onWatchRewardedAd: (Activity, () -> Unit, (String) -> Unit) -> Unit = { _, _, _ -> },
+    onSelectProPlan: (Activity, ProPlanTier) -> Unit = { _, _ -> },
+    onRestorePurchases: () -> Unit = {},
+    onClearBillingMessage: () -> Unit = {},
     onPersonaChange: (ChefPersona) -> Unit,
     onDietaryChange: (Set<String>) -> Unit,
     onAllergiesChange: (Set<String>) -> Unit,
@@ -67,7 +91,11 @@ fun SettingsScreen(
     onReplayWelcome: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findHostActivity() }
     val (deviceTier, totalRamGb) = remember { DeviceHardwareInspector.detectTier(context) }
+    val remainingAiScans = scanQuotaState.totalRemaining(todayEpochDay)
+    var showProDialog by remember { mutableStateOf(false) }
+    var adFeedback by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -88,26 +116,76 @@ fun SettingsScreen(
             }
         }
 
-        // On-Device AI Status Card
+        // Chef Aika Pro & Hybrid Vision AI Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = ChefPalette.WarmCardElevated),
-                border = BorderStroke(1.dp, ChefPalette.SageGreen)
+                border = BorderStroke(
+                    1.dp,
+                    if (scanQuotaState.isPro) ChefPalette.SageGreen else ChefPalette.Gold
+                )
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("On-Device AI Hardware", style = MaterialTheme.typography.titleMedium, color = ChefPalette.SageGreen)
-                    Text(deviceTier.title, fontWeight = FontWeight.Bold, color = ChefPalette.GoldLight)
-                    Text("Detected Device RAM: ~${totalRamGb} GB", fontSize = 12.sp, color = ChefPalette.Cream)
-                    Text(deviceTier.summary, style = MaterialTheme.typography.bodyMedium, color = ChefPalette.MutedSand)
-                    Spacer(Modifier.height(4.dp))
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Zero cloud APIs • Zero subscriptions required • Works in Airplane Mode",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ChefPalette.SageGreen
+                        text = if (scanQuotaState.isPro) "Chef Aika Pro • Active" else "Chef Aika Pro & Vision AI",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (scanQuotaState.isPro) ChefPalette.SageGreen else ChefPalette.GoldLight
                     )
+                    Text(
+                        text = if (scanQuotaState.isPro) {
+                            "Unlimited AI Fridge, Produce & Dish scans unlocked • Ad-Free"
+                        } else {
+                            "Today's AI Vision Scans: $remainingAiScans remaining (${ScanQuotaPolicy.DAILY_FREE_LIMIT} free every day)"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        color = ChefPalette.Cream,
+                        fontSize = 13.5.sp
+                    )
+                    Text(
+                        text = "Device: ${deviceTier.title} (~${totalRamGb} GB RAM). Recipes, pantry stock, receipt OCR, barcode memory & Cook-Along voice always run 100% offline.",
+                        fontSize = 12.sp,
+                        color = ChefPalette.MutedSand
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onPrepareRewardedAd()
+                                adFeedback = null
+                                showProDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ChefPalette.Gold,
+                                contentColor = ChefPalette.EspressoBg
+                            )
+                        ) {
+                            Text(
+                                if (scanQuotaState.isPro) "View Pro Plan" else "Upgrade / +3 Free",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRestorePurchases,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ChefPalette.WarmBorder)
+                        ) {
+                            Text("Restore", color = ChefPalette.Cream, fontSize = 12.5.sp)
+                        }
+                    }
+                    if (!billingState.statusMessage.isNullOrBlank()) {
+                        Text(
+                            text = billingState.statusMessage,
+                            fontSize = 12.sp,
+                            color = ChefPalette.Amber
+                        )
+                    }
                 }
             }
         }
@@ -357,7 +435,7 @@ fun SettingsScreen(
         item {
             SettingsCard("Privacy & Food Safety") {
                 Text(
-                    "Chef Aika (${BuildConfig.VERSION_NAME}) requests no internet permission and stores all pantry, meal log, recipe, and shopping data strictly on your device.",
+                    "Chef Aika (${BuildConfig.VERSION_NAME}) stores your pantry, recipes, meal logs, and shopping list strictly on your device. Only photos you submit to AI Fridge or Dish AI are sent securely over HTTPS to QuantumRho's Vision proxy for instant recognition and are discarded immediately.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = ChefPalette.Cream
                 )
@@ -368,6 +446,24 @@ fun SettingsScreen(
                     color = ChefPalette.MutedSand
                 )
                 Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://sanjaygitdutta.github.io/ChefAI/privacy-policy.html")
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ChefPalette.WarmBorder)
+                ) {
+                    Text("Read Privacy Policy & Data Safety", color = ChefPalette.Cream, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onReplayWelcome,
                     modifier = Modifier.fillMaxWidth(),
@@ -425,7 +521,7 @@ fun SettingsScreen(
                                 putExtra(Intent.EXTRA_SUBJECT, "Chef Aika — Offline Fridge Recipes AI")
                                 putExtra(
                                     Intent.EXTRA_TEXT,
-                                    "Turn what's in your fridge into delicious meals 100% offline with Chef Aika (412 recipes, 2,000+ Dish AI, zero ads) by QuantumRho:\nhttps://play.google.com/store/apps/details?id=com.chefai.app"
+                                    "Turn what's in your fridge into delicious meals with Chef Aika (AI Fridge & Dish Scanner, 412 offline recipes, live grocery tracker) by QuantumRho:\nhttps://play.google.com/store/apps/details?id=com.chefai.app"
                                 )
                             }
                             runCatching {
@@ -457,6 +553,38 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showProDialog) {
+        ChefAikaProDialog(
+            billingState = billingState,
+            rewardedAdState = rewardedAdState,
+            remainingScansToday = if (scanQuotaState.isPro) 999 else remainingAiScans,
+            canWatchRewardedAd = scanQuotaState.canWatchRewardedAd(todayEpochDay),
+            adFeedbackMessage = adFeedback ?: rewardedAdState.lastError,
+            onWatchRewardedAd = {
+                val host = activity
+                if (host == null) {
+                    adFeedback = "Unable to show ad right now."
+                } else {
+                    adFeedback = null
+                    onWatchRewardedAd(
+                        host,
+                        { showProDialog = false },
+                        { err -> adFeedback = err }
+                    )
+                }
+            },
+            onSelectPlan = { tier ->
+                activity?.let { onSelectProPlan(it, tier) }
+            },
+            onRestorePurchases = onRestorePurchases,
+            onUseOfflineTools = { showProDialog = false },
+            onDismiss = {
+                onClearBillingMessage()
+                showProDialog = false
+            }
+        )
+    }
 }
 
 @Composable
@@ -476,4 +604,10 @@ private fun SettingsCard(
             content()
         }
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

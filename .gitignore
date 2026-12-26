@@ -38,3 +38,9 @@ mobile/build/
 *.keystore
 mobile/app/src/main/assets/*.tflite
 
+# Cloudflare Worker Proxy
+node_modules/
+.wrangler/
+.dev.vars
+
+

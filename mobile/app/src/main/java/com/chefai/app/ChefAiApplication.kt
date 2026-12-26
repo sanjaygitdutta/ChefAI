@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import com.chefai.app.data.local.ChefDatabase
 import com.chefai.app.data.local.UserPreferencesRepository
+import com.chefai.app.data.monetization.ChefBillingManager
+import com.chefai.app.data.monetization.RewardedScanAdManager
 import com.chefai.app.data.repository.ChefRepository
 import com.chefai.app.service.DailyReminderScheduler
 import com.chefai.app.service.TimerHub
@@ -26,15 +28,30 @@ class ChefAiApplication : Application() {
     lateinit var preferencesRepository: UserPreferencesRepository
         private set
 
+    lateinit var billingManager: ChefBillingManager
+        private set
+
+    lateinit var rewardedAdManager: RewardedScanAdManager
+        private set
+
     override fun onCreate() {
         super.onCreate()
         database = ChefDatabase.create(this)
         repository = ChefRepository(this, database)
         preferencesRepository = UserPreferencesRepository(this)
+        rewardedAdManager = RewardedScanAdManager(this)
+        billingManager = ChefBillingManager(this) { isPro, purchaseToken ->
+            appScope.launch {
+                preferencesRepository.saveProEntitlement(isPro, purchaseToken)
+            }
+        }
+        billingManager.startConnection()
+
         TimerHub.ensureChannels(this)
         DailyReminderScheduler.ensureChannel(this)
 
         appScope.launch {
+            preferencesRepository.getOrCreateDeviceId()
             repository.seedRecipesIfEmpty()
         }
     }

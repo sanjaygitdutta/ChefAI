@@ -1,0 +1,15 @@
+{
+  "name": "chef-aika-vision-proxy",
+  "version": "1.5.0",
+  "private": true,
+  "type": "module",
+  "description": "QuantumRho ultra-low-cost Cloudflare Worker Vision AI Proxy for Chef Aika (Gemini 3.1 Flash-Lite)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/worker.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^3.99.0"
+  }
+}

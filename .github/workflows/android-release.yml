@@ -38,35 +38,30 @@ jobs:
           sed -i 's/\r$//' mobile/gradlew
           chmod +x mobile/gradlew
 
-      - name: Fetch verified Apache-2.0 TFLite food & produce models
-        run: |
-          set -euo pipefail
-          ASSETS_DIR="mobile/app/src/main/assets"
-          TMP_DIR="$(mktemp -d)"
-
-          curl -fSL "https://www.kaggle.com/api/v1/models/google/aiy/tfLite/vision-classifier-food-v1/1/download" -o "${TMP_DIR}/food_v1.tar.gz"
-          tar -xzf "${TMP_DIR}/food_v1.tar.gz" -C "${TMP_DIR}"
-          mv "${TMP_DIR}/1.tflite" "${ASSETS_DIR}/food_v1.tflite"
-
-          curl -fSL "https://www.kaggle.com/api/v1/models/tensorflow/efficientnet/tfLite/lite0-int8/2/download" -o "${TMP_DIR}/produce_v1.tar.gz"
-          tar -xzf "${TMP_DIR}/produce_v1.tar.gz" -C "${TMP_DIR}"
-          mv "${TMP_DIR}/2.tflite" "${ASSETS_DIR}/produce_v1.tflite"
-
-          echo "03dd6d9129501f97be00775d9e17b5d9ad13be730149352adb8f4ca953b7a650  ${ASSETS_DIR}/food_v1.tflite" | sha256sum -c -
-          echo "aa03e4017f54fd5c743bd397b0a3e136fab0942f9c7cd715064a31ca3e4fc996  ${ASSETS_DIR}/produce_v1.tflite" | sha256sum -c -
-          ls -lh "${ASSETS_DIR}/"
+      - name: Run QuantumRho Vision Proxy unit tests
+        run: node --test proxy/chef-aika-worker/test/worker.test.mjs
 
       - name: Run Android unit tests
         working-directory: mobile
+        env:
+          CHEF_AIKA_VISION_URL: ${{ secrets.CHEF_AIKA_VISION_URL }}
+          CHEF_AIKA_APP_TOKEN: ${{ secrets.CHEF_AIKA_APP_TOKEN }}
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
         run: ./gradlew testReleaseUnitTest --no-daemon
 
       - name: Build minified release APK
         working-directory: mobile
+        env:
+          CHEF_AIKA_VISION_URL: ${{ secrets.CHEF_AIKA_VISION_URL }}
+          CHEF_AIKA_APP_TOKEN: ${{ secrets.CHEF_AIKA_APP_TOKEN }}
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
         run: ./gradlew assembleRelease --no-daemon
 
       - name: Rename APK for release
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v1.4.1}"
+          TAG_NAME="${GITHUB_REF_NAME:-v1.5.0}"
           cp mobile/app/build/outputs/apk/release/app-release.apk "ChefAika-${TAG_NAME}.apk"
           ls -lh "ChefAika-${TAG_NAME}.apk"
 
@@ -82,19 +77,15 @@ jobs:
         with:
           name: "Chef Aika ${{ github.ref_name }}"
           body: |
-            ## Chef Aika — Offline Android Kitchen Companion (`com.chefai.app`)
+            ## Chef Aika — Smart Hybrid Android Kitchen Companion (`com.chefai.app`)
 
-            - **100% offline & on-device** — zero cloud APIs, zero login, zero user accounts (works smoothly in Airplane Mode)
-            - **Stability & Smoothness Hardening (`v1.4.1`)** — eliminated main-thread ANRs/scroll stutter, fixed real-device camera scanning (`TextureView`, JPEG bitmap pipeline, R8 ML Kit keep rules), hardened Android 12–15 timer notifications & global TTS voice, fixed midnight daily-log rollover, and added custom recipe allergen inference
-            - **Redesigned Photo-First Welcome & Home Dashboard** — bundled dark-editorial studio food photography across all 10 cuisines, instant-alive diet-safe starter staples, and a streamlined 5-section layout
-            - **Live Grocery Status & 1-Click Post-Cook Check-In** — real-time In Stock / Running Low / Need to Buy pulse, automatic post-cook stock check-in, and Smart "Buy Next" recipe-unlock tips
-            - **Daily Personalized Dietary Suggestions** — fresh daily light & main meal picks tailored to your diet, allergies, remaining protein/calories, and expiring items, plus an optional offline daily reminder
-            - **412 curated global & Indian recipes** with strict allergy blocking, daily calorie/protein logging, and expiring-item priority
-            - **High-trust offline Scanner** combining ML Kit Label/Receipt OCR, Google EfficientNet-Lite0 exact produce AI, Google AIY 2,024-dish Food AI, Flash toggle, framing guide & Barcode Memory
-            - **Hands-free Cook-Along mode** with spoken steps, one-tap controls, voice commands, ingredient swaps, Fiery ("Ramsay") mode, and background multi-timers
+            - **High-Accuracy Vision AI (`v1.5.0`)** — replaced limited ImageNet classifiers with QuantumRho's Cloudflare Worker Vision AI Proxy powered by **Gemini 3.1 Flash-Lite** (`LOW`/`MEDIUM` media resolution, minimal thinking): accurately recognizes raw Indian & global groceries (onions, tomatoes, garlic, ginger, eggs, paneer), whole open fridge shelves, and cooked meals!
+            - **Fair Daily Quota + Rewarded Ad Bonus + Chef Aika Pro** — **3 free AI scans every day**, **+3 bonus scans** via optional short rewarded ad, or **Unlimited Ad-Free AI Scans** via Google Play Billing (`Chef Aika Pro` Monthly & Yearly)
+            - **26+ MB Lighter APK** — removed legacy offline TFLite image-classification weights for faster downloads and lower memory pressure
+            - **Always-Free Offline Core** — 412 curated global & Indian recipes, unlimited offline Receipt & Label OCR, offline Barcode Memory, live grocery stock check-in, daily personalized dietary picks, and hands-free Cook-Along voice & timers work completely offline!
 
             ### How to Install on Android
             1. Download **`ChefAika-${{ github.ref_name }}.apk`** from **Assets** below.
             2. Open the downloaded file on your Android phone and allow installing from your browser/Files app.
-            3. Launch **Chef Aika** — works completely offline (even in Airplane Mode!).
+            3. Launch **Chef Aika**!
           files: ChefAika-*.apk

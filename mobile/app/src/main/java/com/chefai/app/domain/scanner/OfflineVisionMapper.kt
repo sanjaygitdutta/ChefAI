@@ -4,9 +4,9 @@ import com.chefai.app.domain.engine.IngredientNormalizer
 
 enum class DetectionSource(val badge: String) {
     MANUAL("Typed"),
+    VISION_AI("Chef Aika AI"),
     BARCODE_MEMORY("Saved Barcode"),
-    LABEL_OCR("Label OCR"),
-    VISUAL_AI("Produce AI"),
+    LABEL_OCR("Offline OCR"),
     BARCODE_NEW("New Barcode")
 }
 
@@ -14,6 +14,7 @@ data class DetectedGrocery(
     val name: String,
     val source: DetectionSource,
     val confidence: Float = 1.0f,
+    val quantityHint: String = "",
     val barcode: String? = null
 ) {
     val confidencePercent: Int
@@ -21,33 +22,14 @@ data class DetectedGrocery(
 }
 
 /**
- * Two-tier honest scan result designed to protect user trust:
- * - [confidentItems]: high-certainty matches (OCR printed labels or >= 68% exact visual produce)
- *   that are safe to pre-select.
- * - [possibleMatches]: medium-certainty visual matches (35%..67%) shown unchecked as
- *   "Not 100% sure — tap if this is right" so the app never pretends to know.
- * - [sawUnreadablePackage]: true when the camera saw a box/carton/bottle/packet with no readable text,
- *   prompting the user to turn the printed label toward the lens instead of making a fake guess.
- */
-data class VisualScanOutcome(
-    val confidentItems: List<DetectedGrocery>,
-    val possibleMatches: List<DetectedGrocery>,
-    val sawUnreadablePackage: Boolean = false
-)
-
-/**
- * High-trust multimodal on-device grocery mapper combining:
- * 1. ML Kit Offline Text Recognition (OCR) for cartons, jars, spice packets & grocery receipts
- * 2. Google EfficientNet-Lite0 INT8 (produce_v1.tflite) for EXACT unambiguous produce classes only
- * 3. ML Kit Offline Barcode Scanning + Room persistent barcode memory
+ * High-trust grocery mapper combining:
+ * 1. QuantumRho Vision AI (Gemini 3.1 Flash-Lite) for raw produce, open fridges & cooked dishes
+ * 2. ML Kit Offline Text Recognition (OCR) for cartons, jars, spice packets & grocery receipts (100% free & offline)
+ * 3. ML Kit Offline Barcode Scanning + Room persistent barcode memory (100% free & offline)
  *
- * Trust rule: NEVER map vague broad categories ("meat", "dairy", "citrus", "leafy vegetable",
- * "baked goods", "seafood") to specific ingredients. Accuracy and honesty come first.
+ * Trust rule: NEVER guess raw produce with tiny ImageNet classifiers. Only report high-confidence detections.
  */
 object OfflineVisionMapper {
-
-    const val HIGH_VISUAL_CONFIDENCE = 0.68f
-    const val POSSIBLE_VISUAL_CONFIDENCE = 0.35f
 
     // Longest-match-first dictionary for OCR package/label/receipt scanning
     private val ocrKeywordToIngredient: List<Pair<String, String>> = listOf(
@@ -240,90 +222,6 @@ object OfflineVisionMapper {
         "store in a cool"
     )
 
-    /**
-     * Exact-match-only map for Google EfficientNet-Lite0 (produce_v1.tflite) & exact food labels.
-     *
-     * STRICT TRUST POLICY:
-     * - Exact key equality ONLY (never substring matching, so "sea cucumber" never becomes "Cucumber"
-     *   and "cabbage butterfly" never becomes "Cabbage").
-     * - ZERO vague broad guesses ("meat", "dairy", "citrus", "leafy vegetable", "baked goods",
-     *   "poultry", "seafood", "legume", "vegetable", "fruit") are mapped here.
-     */
-    private val exactVisualToIngredient: Map<String, String> = mapOf(
-        // Exact Google EfficientNet-Lite0 ImageNet produce & grocery classes
-        "broccoli" to "Broccoli",
-        "cauliflower" to "Cauliflower",
-        "head cabbage" to "Cabbage",
-        "cabbage" to "Cabbage",
-        "zucchini" to "Zucchini",
-        "cucumber" to "Cucumber",
-        "bell pepper" to "Bell Pepper",
-        "mushroom" to "Mushroom",
-        "hen-of-the-woods" to "Mushroom",
-        "granny smith" to "Apple",
-        "apple" to "Apple",
-        "strawberry" to "Berries",
-        "orange" to "Orange",
-        "lemon" to "Lemon",
-        "banana" to "Banana",
-        "pineapple" to "Pineapple",
-        "pomegranate" to "Pomegranate",
-        "fig" to "Fig",
-        "jackfruit" to "Jackfruit",
-        "corn" to "Sweet Corn",
-        "french loaf" to "Bread",
-        "bagel" to "Bread",
-        "bread" to "Bread",
-        "guacamole" to "Avocado",
-        "avocado" to "Avocado",
-        "mashed potato" to "Potato",
-        "potato" to "Potato",
-        "sweet potato" to "Sweet Potato",
-        "butternut squash" to "Squash",
-        "acorn squash" to "Squash",
-        "spaghetti squash" to "Squash",
-        "artichoke" to "Artichoke",
-
-        // Exact unambiguous produce labels (never broad categories)
-        "tomato" to "Tomato",
-        "cherry tomato" to "Tomato",
-        "onion" to "Onion",
-        "red onion" to "Onion",
-        "garlic" to "Garlic",
-        "carrot" to "Carrot",
-        "spinach" to "Spinach",
-        "eggplant" to "Eggplant",
-        "okra" to "Okra",
-        "beetroot" to "Beetroot",
-        "mango" to "Mango",
-        "lime" to "Lemon",
-        "blueberry" to "Berries",
-        "egg" to "Eggs",
-        "eggs" to "Eggs",
-        "paneer" to "Paneer",
-        "tofu" to "Tofu",
-        "cheese" to "Cheese",
-        "butter" to "Butter",
-        "yogurt" to "Yogurt",
-        "milk" to "Milk",
-        "chicken" to "Chicken",
-        "salmon" to "Salmon",
-        "shrimp" to "Shrimp",
-        "pasta" to "Pasta",
-        "spaghetti" to "Pasta",
-        "noodles" to "Noodles",
-        "rice" to "Rice",
-        "oats" to "Oats",
-        "peanuts" to "Peanuts",
-        "honey" to "Honey"
-    )
-
-    // Container classes from EfficientNet-Lite0 that indicate a packaged product needing front-label OCR
-    private val packageContainerLabels = setOf(
-        "carton", "packet", "water bottle", "pop bottle", "wine bottle", "beer bottle",
-        "milk can", "pill bottle", "plastic bag", "grocery bag", "packaging", "box", "jar", "bottle"
-    )
-
     // Pre-compiled OCR word-boundary matchers (zero per-scan Regex allocations)
     private val compiledOcrMatchers: List<Pair<Regex, String>> by lazy {
         ocrKeywordToIngredient.map { (kw, display) ->
@@ -364,78 +262,15 @@ object OfflineVisionMapper {
     }
 
     /**
-     * Backward-compatible high-confidence visual mapper returning plain ingredient names.
-     */
-    fun mapImageLabels(
-        labels: List<Pair<String, Float>>,
-        minConfidence: Float = HIGH_VISUAL_CONFIDENCE
-    ): List<String> = mapVisualDetections(labels, minConfidence).map { it.name }
-
-    /**
-     * Maps ONLY exact unambiguous visual produce labels above [minConfidence].
-     */
-    fun mapVisualDetections(
-        labels: List<Pair<String, Float>>,
-        minConfidence: Float = HIGH_VISUAL_CONFIDENCE
-    ): List<DetectedGrocery> {
-        val detected = linkedMapOf<String, DetectedGrocery>()
-        for ((rawLabel, confidence) in labels) {
-            if (confidence < minConfidence) continue
-            val lower = rawLabel.lowercase().trim()
-            val mapped = exactVisualToIngredient[lower] ?: continue
-
-            val norm = IngredientNormalizer.normalize(mapped)
-            val existing = detected[norm]
-            if (existing == null || confidence > existing.confidence) {
-                detected[norm] = DetectedGrocery(
-                    name = mapped,
-                    source = DetectionSource.VISUAL_AI,
-                    confidence = confidence
-                )
-            }
-        }
-        return detected.values.sortedByDescending { it.confidence }
-    }
-
-    /**
-     * Runs our full two-tier trust-first evaluation combining OCR + exact visual produce AI.
-     */
-    fun analyzeFridgeScan(
-        rawOcrText: String,
-        visualLabels: List<Pair<String, Float>>
-    ): VisualScanOutcome {
-        val ocrItems = extractIngredientsFromOcrText(rawOcrText)
-        val highVisual = mapVisualDetections(visualLabels, HIGH_VISUAL_CONFIDENCE)
-        val confident = mergeDetections(ocrItems, highVisual)
-        val confidentKeys = confident.map { IngredientNormalizer.normalize(it.name) }.toSet()
-
-        val possible = mapVisualDetections(visualLabels, POSSIBLE_VISUAL_CONFIDENCE)
-            .filter { item ->
-                item.confidence < HIGH_VISUAL_CONFIDENCE &&
-                    IngredientNormalizer.normalize(item.name) !in confidentKeys
-            }
-            .take(3)
-
-        val sawContainer = visualLabels.any { (label, conf) ->
-            conf >= 0.30f && label.lowercase().trim() in packageContainerLabels
-        }
-
-        return VisualScanOutcome(
-            confidentItems = confident,
-            possibleMatches = possible,
-            sawUnreadablePackage = confident.isEmpty() && possible.isEmpty() && sawContainer
-        )
-    }
-
-    /**
-     * Merges OCR, Visual AI, and Barcode results, preferring highest-reliability source per ingredient.
+     * Merges Manual, Vision AI, Offline Label/Receipt OCR, and Barcode results,
+     * preferring highest-reliability source per normalized ingredient.
      */
     fun mergeDetections(vararg groups: List<DetectedGrocery>): List<DetectedGrocery> {
         val priority = mapOf(
             DetectionSource.MANUAL to 5,
+            DetectionSource.VISION_AI to 4,
             DetectionSource.BARCODE_MEMORY to 4,
             DetectionSource.LABEL_OCR to 3,
-            DetectionSource.VISUAL_AI to 2,
             DetectionSource.BARCODE_NEW to 1
         )
         val merged = linkedMapOf<String, DetectedGrocery>()

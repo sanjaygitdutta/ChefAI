@@ -241,7 +241,7 @@ object OfflineDishRecognizer {
         val isHigh = primary.isFromOcr || primary.confidencePercent >= (HIGH_FOOD_V1_CONFIDENCE * 100).toInt()
         val sourceHint = when {
             primary.isFromOcr -> "Matched from Menu / Text"
-            isHigh -> "Food AI (2,024-Dish Model)"
+            isHigh -> "Chef Aika Dish AI"
             else -> "Best Match — Tap Below to Confirm"
         }
 
