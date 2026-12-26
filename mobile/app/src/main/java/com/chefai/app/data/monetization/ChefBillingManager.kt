@@ -55,20 +55,23 @@ class ChefBillingManager(
 
     private val productDetailsMap = mutableMapOf<String, ProductDetails>()
 
-    private val billingClient: BillingClient = BillingClient.newBuilder(appContext)
-        .setListener(this)
-        .enablePendingPurchases(
-            PendingPurchasesParams.newBuilder()
-                .enableOneTimeProducts()
-                .enablePrepaidPlans()
-                .build()
-        )
-        .enableAutoServiceReconnection()
-        .build()
+    private val billingClient: BillingClient? = runCatching {
+        BillingClient.newBuilder(appContext)
+            .setListener(this)
+            .enablePendingPurchases(
+                PendingPurchasesParams.newBuilder()
+                    .enableOneTimeProducts()
+                    .enablePrepaidPlans()
+                    .build()
+            )
+            .enableAutoServiceReconnection()
+            .build()
+    }.getOrNull()
 
     fun startConnection() {
+        val client = billingClient ?: return
         runCatching {
-            billingClient.startConnection(object : BillingClientStateListener {
+            client.startConnection(object : BillingClientStateListener {
                 override fun onBillingSetupFinished(result: BillingResult) {
                     if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                         _uiState.update { it.copy(isStoreReady = true) }
@@ -101,8 +104,9 @@ class ChefBillingManager(
             .setProductList(products)
             .build()
 
+        val client = billingClient ?: return
         runCatching {
-            billingClient.queryProductDetailsAsync(params) { billingResult, queryResult ->
+            client.queryProductDetailsAsync(params) { billingResult, queryResult ->
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     val detailsList = queryResult.productDetailsList
                     synchronized(productDetailsMap) {
@@ -135,8 +139,17 @@ class ChefBillingManager(
             .setProductType(BillingClient.ProductType.SUBS)
             .build()
 
+        val client = billingClient
+        if (client == null) {
+            if (!silent) {
+                _uiState.update {
+                    it.copy(isLoading = false, statusMessage = "Google Play Billing is unavailable on this device.")
+                }
+            }
+            return
+        }
         runCatching {
-            billingClient.queryPurchasesAsync(params) { billingResult, purchases ->
+            client.queryPurchasesAsync(params) { billingResult, purchases ->
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     processPurchaseList(purchases, showRestoreMessage = !silent)
                 } else if (!silent) {
@@ -187,8 +200,13 @@ class ChefBillingManager(
             .setProductDetailsParamsList(listOf(productDetailsParams))
             .build()
 
+        val client = billingClient
+        if (client == null) {
+            _uiState.update { it.copy(statusMessage = "Google Play Billing is unavailable on this device.") }
+            return
+        }
         _uiState.update { it.copy(isLoading = true, statusMessage = null) }
-        val result = runCatching { billingClient.launchBillingFlow(activity, flowParams) }.getOrNull()
+        val result = runCatching { client.launchBillingFlow(activity, flowParams) }.getOrNull()
         if (result == null || result.responseCode != BillingClient.BillingResponseCode.OK) {
             _uiState.update {
                 it.copy(
@@ -239,7 +257,7 @@ class ChefBillingManager(
                 val ackParams = AcknowledgePurchaseParams.newBuilder()
                     .setPurchaseToken(activePro.purchaseToken)
                     .build()
-                runCatching { billingClient.acknowledgePurchase(ackParams) { } }
+                runCatching { billingClient?.acknowledgePurchase(ackParams) { } }
             }
             val productId = activePro.products.firstOrNull()
             _uiState.update {

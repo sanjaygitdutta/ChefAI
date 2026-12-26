@@ -20,8 +20,13 @@ if (localPropsFile.exists()) {
     localPropsFile.inputStream().use { localProps.load(it) }
 }
 
-fun resolveConfig(key: String, defaultValue: String): String =
-    (localProps.getProperty(key) ?: System.getenv(key) ?: defaultValue).trim()
+fun resolveConfig(key: String, defaultValue: String): String {
+    val fromLocal = localProps.getProperty(key)?.trim().orEmpty()
+    if (fromLocal.isNotEmpty()) return fromLocal
+    val fromEnv = System.getenv(key)?.trim().orEmpty()
+    if (fromEnv.isNotEmpty()) return fromEnv
+    return defaultValue
+}
 
 val visionProxyBaseUrl = resolveConfig(
     "CHEF_AIKA_VISION_URL",
@@ -31,6 +36,13 @@ val visionAppToken = resolveConfig("CHEF_AIKA_APP_TOKEN", "")
 // Official Google AdMob test IDs by default; replace with production QuantumRho IDs in local.properties / CI secrets
 val admobAppId = resolveConfig("ADMOB_APP_ID", "ca-app-pub-3940256099942544~3347511713")
 val admobRewardedAdUnitId = resolveConfig("ADMOB_REWARDED_ID", "ca-app-pub-3940256099942544/5224354917")
+
+require(admobAppId.startsWith("ca-app-pub-") && admobAppId.contains("~")) {
+    "Invalid ADMOB_APP_ID='$admobAppId' — empty or malformed AdMob App ID causes immediate startup crash."
+}
+require(visionProxyBaseUrl.startsWith("https://")) {
+    "Invalid CHEF_AIKA_VISION_URL='$visionProxyBaseUrl' — must be a valid https:// URL."
+}
 
 val releaseStorePath = keystoreProps.getProperty("storeFile") ?: System.getenv("KEYSTORE_PATH")
 val releaseStorePassword = keystoreProps.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
@@ -44,14 +56,14 @@ val hasReleaseKeystore = !releaseStorePath.isNullOrBlank() &&
 
 android {
     namespace = "com.chefai.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.chefai.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 8
-        versionName = "1.5.0"
+        targetSdk = 36
+        versionCode = 9
+        versionName = "1.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

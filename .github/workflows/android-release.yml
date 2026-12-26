@@ -31,7 +31,7 @@ jobs:
         run: |
           echo "ANDROID_HOME=${ANDROID_HOME}"
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" || true
 
       - name: Make Gradle wrapper executable
         run: |
@@ -50,26 +50,38 @@ jobs:
           ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
         run: ./gradlew testReleaseUnitTest --no-daemon
 
-      - name: Build minified release APK
+      - name: Build minified release APK and Play Store AAB (API 36)
         working-directory: mobile
         env:
           CHEF_AIKA_VISION_URL: ${{ secrets.CHEF_AIKA_VISION_URL }}
           CHEF_AIKA_APP_TOKEN: ${{ secrets.CHEF_AIKA_APP_TOKEN }}
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
           ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
 
-      - name: Rename APK for release
+      - name: Smoke-verify merged manifest (API 36 + non-empty AdMob App ID)
         run: |
-          TAG_NAME="${GITHUB_REF_NAME:-v1.5.0}"
-          cp mobile/app/build/outputs/apk/release/app-release.apk "ChefAika-${TAG_NAME}.apk"
-          ls -lh "ChefAika-${TAG_NAME}.apk"
+          set -euo pipefail
+          AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
+          MANIFEST_DUMP="$("${AAPT2}" dump xmltree mobile/app/build/outputs/apk/release/app-release.apk --file AndroidManifest.xml)"
+          echo "${MANIFEST_DUMP}" | grep -q "targetSdkVersion.*=36"
+          echo "${MANIFEST_DUMP}" | grep -A1 "com.google.android.gms.ads.APPLICATION_ID" | grep -q "ca-app-pub-"
+          echo "Verified targetSdk=36 and valid AdMob APPLICATION_ID in release APK!"
 
-      - name: Upload APK build artifact
+      - name: Rename APK and AAB for release
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME:-v1.5.1}"
+          cp mobile/app/build/outputs/apk/release/app-release.apk "ChefAika-${TAG_NAME}.apk"
+          cp mobile/app/build/outputs/bundle/release/app-release.aab "ChefAika-${TAG_NAME}.aab"
+          ls -lh "ChefAika-${TAG_NAME}.apk" "ChefAika-${TAG_NAME}.aab"
+
+      - name: Upload APK and AAB build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ChefAika-Android-APK
-          path: ChefAika-*.apk
+          name: ChefAika-Android-Release
+          path: |
+            ChefAika-*.apk
+            ChefAika-*.aab
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -79,13 +91,15 @@ jobs:
           body: |
             ## Chef Aika — Smart Hybrid Android Kitchen Companion (`com.chefai.app`)
 
-            - **High-Accuracy Vision AI (`v1.5.0`)** — replaced limited ImageNet classifiers with QuantumRho's Cloudflare Worker Vision AI Proxy powered by **Gemini 3.1 Flash-Lite** (`LOW`/`MEDIUM` media resolution, minimal thinking): accurately recognizes raw Indian & global groceries (onions, tomatoes, garlic, ginger, eggs, paneer), whole open fridge shelves, and cooked meals!
-            - **Fair Daily Quota + Rewarded Ad Bonus + Chef Aika Pro** — **3 free AI scans every day**, **+3 bonus scans** via optional short rewarded ad, or **Unlimited Ad-Free AI Scans** via Google Play Billing (`Chef Aika Pro` Monthly & Yearly)
-            - **26+ MB Lighter APK** — removed legacy offline TFLite image-classification weights for faster downloads and lower memory pressure
-            - **Always-Free Offline Core** — 412 curated global & Indian recipes, unlimited offline Receipt & Label OCR, offline Barcode Memory, live grocery stock check-in, daily personalized dietary picks, and hands-free Cook-Along voice & timers work completely offline!
+            - **Android 16 (`targetSdk 36` / `compileSdk 36`) + Play Store `.aab` Bundle (`v1.5.1`)** — includes both **`ChefAika-${{ github.ref_name }}.apk`** (for direct phone testing) and **`ChefAika-${{ github.ref_name }}.aab`** (Android App Bundle for Google Play Console)
+            - **Startup Crash Fixed (`v1.5.1`)** — fixed empty CI secret fallback on `ADMOB_APP_ID` / `CHEF_AIKA_VISION_URL` with compile-time Gradle + `aapt2` manifest smoke checks and crash-proof Billing startup guards
+            - **High-Accuracy Vision AI** — QuantumRho Cloudflare Worker Vision AI Proxy powered by **Gemini 3.1 Flash-Lite** (`LOW`/`MEDIUM` media resolution, minimal thinking) + per-IP rate limiting & daily circuit breaker
+            - **Fair Daily Quota + Rewarded Ad Bonus + Chef Aika Pro** — **3 free AI scans every day**, **+3 bonus scans** via optional short rewarded ad, or **Unlimited Ad-Free AI Scans** via Google Play Billing 8 (`Chef Aika Pro` Monthly & Yearly)
+            - **Always-Free Offline Core** — 412 curated global & Indian recipes, unlimited offline Receipt & Label OCR, offline Barcode Memory, live grocery stock check-in, daily personalized dietary picks, and hands-free Cook-Along voice & timers!
 
-            ### How to Install on Android
-            1. Download **`ChefAika-${{ github.ref_name }}.apk`** from **Assets** below.
-            2. Open the downloaded file on your Android phone and allow installing from your browser/Files app.
-            3. Launch **Chef Aika**!
-          files: ChefAika-*.apk
+            ### How to Install / Upload
+            - **Test on Android Phone:** Download **`ChefAika-${{ github.ref_name }}.apk`** from **Assets** below and install.
+            - **Google Play Console:** Use **`ChefAika-${{ github.ref_name }}.aab`** (signed with your Play upload keystore before production release).
+          files: |
+            ChefAika-*.apk
+            ChefAika-*.aab
